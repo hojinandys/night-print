@@ -24,12 +24,14 @@ function body(frame){
     material:{dispose(){}},updateMorphTargets(){this.morphTargetInfluences=[0];}};
 }
 test('cancelling then choosing another year disposes the cached morph geometry before reuse',async()=>{
+  const accents=[];
   const frames={a:{z:new Float32Array([1])},b:{z:new Float32Array([2])},c:{z:new Float32Array([9])}};
   const region={id:'test',webgl:{static_url:'base',frames:{absolute:[{year:2015,url:'a'},{year:2016,url:'b'},{year:2019,url:'c'}]}}};
   const viewer={regionId:'test',mode:'absolute',spec:region.webgl,base:{xy:new Float32Array([0,0])},frame:frames.a,year:2015,
     active:true,reduced:{matches:false},dynamic:new Group(),scene:new Group(),sampler:{height:()=>1},markerLayer:{},
     canvas:{getAttribute:()=> '2015 actual',setAttribute(){}},projectMarkers(){},
     buildSurface(group,base,frame){disposeGroup(group);group.add(body(frame));},
+    buildLightMotion(){const accent={updates:[],disposed:false,update(t){this.updates.push(t);},dispose(){this.disposed=true;}};accents.push(accent);return accent;},
   };
   viewer.buildSurface(viewer.dynamic,viewer.base,viewer.frame);
   const oldGeometry=viewer.dynamic.children[0].geometry;
@@ -39,6 +41,7 @@ test('cancelling then choosing another year disposes the cached morph geometry b
   const first=viewer.transitionTo(region,2016,'absolute');for(let i=0;i<8;i++)await Promise.resolve();
   assert.ok(viewer.surfaceMotion);viewer.surfaceMotion.tick(400);viewer.cancelSurfaceTransition();
   assert.equal(await first,false);assert.equal(oldGeometry.disposed,true);
+  assert.equal(accents[0].disposed,true,'Stop removes all transient light, not just the moving geometry');
   const restored=viewer.dynamic.children[0];assert.notEqual(restored.geometry,oldGeometry);
   assert.equal(restored.geometry.getAttribute('position').array[2],1,'Stop restores the exact previous observation');
   const second=viewer.transitionTo(region,2019,'absolute');for(let i=0;i<8;i++)await Promise.resolve();
@@ -46,6 +49,7 @@ test('cancelling then choosing another year disposes the cached morph geometry b
   viewer.surfaceMotion.tick(1100);assert.equal(await second,true);
   assert.equal(viewer.dynamic.children[0].geometry.getAttribute('position').array[2],9);
   assert.equal(viewer.surfacePendingCommit,true,'Markers stay hidden until the app commits matching numbers');
+  assert.equal(accents[1].disposed,true,'Arrival restores the exact unaccented observation');
 });
 test('an incompatible observed footprint forwards the selected speed to its geometry fade',async()=>{
   const calls=[],region={id:'test',webgl:{static_url:'base',frames:{absolute:[{year:2016,url:'next'}]}}};

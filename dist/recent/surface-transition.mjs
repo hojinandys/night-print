@@ -1,6 +1,29 @@
 // A transition is a display bridge between two observed endpoints. It never
 // creates an observation, statistic, year, or connection across missing cells.
 const quadValidity = new WeakMap();
+
+// A fixed display-space response, never normalized to the largest change in
+// an individual year or city. It highlights motion; it is not a radiance scale.
+export const LIGHT_GAIN = Object.freeze([1, .63, .19]);
+export const LIGHT_LOSS = Object.freeze([.12, .55, 1]);
+export function lightDeltaStrength(delta) {
+  return Number.isFinite(delta) ? 1 - Math.exp(-Math.abs(delta) / .065) : 0;
+}
+export function lightEnvelope(progress) {
+  const t = Math.max(0, Math.min(1, progress));
+  return t === 0 || t === 1 ? 0 : Math.pow(Math.sin(Math.PI * t), .65);
+}
+export function observedLightField(from, to, base, limit = 1800) {
+  if (!compatibleSurface(from, to, base)) return null;
+  const used = new Set(from.triangles || base?.faces || []);
+  const delta = new Float32Array(from.z.length);
+  for (const i of used) delta[i] = to.z[i] - from.z[i];
+  const candidates = [...used].sort((a, b) => a - b);
+  // Stable spatial samples, independent of each year's rank or magnitude.
+  const stride = Math.max(1, Math.ceil(candidates.length / limit));
+  const samples = candidates.filter((_, i) => i % stride === 0).filter(i => lightDeltaStrength(delta[i]) > .025);
+  return { delta, samples };
+}
 function validQuads(base) {
   if (!base?.xy || !base.faces || base.faces.length % 4) return false;
   if (quadValidity.has(base)) return quadValidity.get(base);

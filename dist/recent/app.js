@@ -18,7 +18,7 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
   let loadingKey = '', loadingPromise = null, mapToken = 0, historyToken = 0, yearRequest = 0;
   let viewerModulePromise = null, webglUnavailable = false, rendererUnavailable = false;
   const imageCache = new Map();
-  const viewerModule = () => viewerModulePromise ||= import('./viewer3d.js?v=4688a72fd4e6');
+  const viewerModule = () => viewerModulePromise ||= import('./viewer3d.js?v=45b104b5ce85');
   let viewerPromise = null, viewer = null, viewerKey = '', viewerReady = false, pendingFocus = null;
   let pendingPlaceFocus = null, pendingComparison = null, pendingYearPresentation = null;
   const finite = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -254,13 +254,24 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
   }
   const playback = createPlayback({
     prepare: async (index) => {
-      $('timeline-caption').textContent = `${periodName(state.data.years[index])} 준비 중 · 현재 장면을 유지합니다`;
+      const restarting = index === 0 && state.yearIndex === state.data.years.length - 1 && state.data.years.length > 1;
+      $('timeline-caption').textContent = restarting
+        ? `${periodName(state.data.years[0])}부터 다시 재생 · 첫 관측 준비 중`
+        : `${periodName(state.data.years[index])} 준비 중 · 현재 장면을 유지합니다`;
       await prepareYear(index);
     },
     present: async (index) => {
       const request = yearRequest;
-      if (!await presentYear(index, request)) return;
+      // Restarting a film is not an observed city-wide loss of light. The
+      // first prepared observation is a cut; only forward steps trace change.
+      const restarting = index === 0 && state.yearIndex === state.data.years.length - 1 && state.data.years.length > 1;
+      if (!await presentYear(index, request, { animate: !restarting })) return;
       if (request !== yearRequest || !playback.playing) return;
+      if (restarting) {
+        $('timeline-caption').textContent = `${periodName(year())} · 첫 관측부터 다시 시작`;
+        announce(`${periodName(year())}의 첫 관측에서 재생을 다시 시작합니다. 마지막 관측에서 되감는 빛의 변화는 표시하지 않습니다.`);
+        return;
+      }
       $('timeline-caption').textContent = state.mode === 'change' && year() === baseline()
         ? '기준 관측 · 같은 값을 뺀 차이는 0입니다'
         : '관측 사이를 부드럽게 연결 · 중간 움직임은 시각적 보간';
@@ -274,7 +285,7 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
       $('play-years').setAttribute('aria-pressed', String(playing));
       $('play-years').innerHTML = playing
         ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zm7 0h4v14h-4z" fill="currentColor"/></svg><span>멈추기</span>'
-        : `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5 19 12 8 18.5Z" fill="currentColor"/></svg><span>${monthly() ? '관측 재생' : '연도 재생'}</span>`;
+        : `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5 19 12 8 18.5Z" fill="currentColor"/></svg><span>${monthly() ? '관측 재생' : '빛 재생'}</span>`;
       if (!playing) $('timeline-caption').textContent = '같은 관측 영역 · 같은 높이 규칙';
   }
   function stopPlay() {
@@ -389,7 +400,7 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
     try { await Promise.all(pending.animations.map(animation => animation.finished)); return true; }
     catch { return false; }
   }
-  async function presentYear(index, request) {
+  async function presentYear(index, request, { animate = true } = {}) {
     if (request !== yearRequest || !state.data) return false;
     if (index === state.yearIndex) return true;
     const pending = { data: state.data, region: state.region, mode: state.mode, animations: [], overlays: [], timing: playbackSpeed.timing({ reducedMotion: reducedMotion.matches }) };
@@ -398,10 +409,12 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
       state.data === pending.data && state.region === pending.region && state.mode === pending.mode && !state.compare;
     try {
     const from = year(), to = state.data.years[index];
-    if (!reducedMotion.matches) {
+    if (animate && !reducedMotion.matches) {
       $('artwork').setAttribute('data-observation-transition', 'true');
       $('scene-year').textContent = `${periodLabel(from)} → ${periodLabel(to)}`;
-      $('scene-year-note').textContent = '전환 중 · 중간 표면은 관측값이 아닙니다';
+      $('scene-year-note').textContent = state.mode === 'absolute' && state.region !== 'all' && viewerReady && !webglUnavailable && !rendererUnavailable
+        ? '금빛 증가 · 푸른빛 감소 · 중간 표면은 관측값이 아닙니다'
+        : '전환 중 · 중간 표면은 관측값이 아닙니다';
       $('timeline-caption').textContent = `${periodName(from)} → ${periodName(to)} · 시각적 연결 중 · 수치는 ${periodName(from)} 관측`;
       const complete = state.region !== 'all' && viewerReady && !webglUnavailable && !rendererUnavailable
         ? await viewer.transitionTo(region(), to, state.mode, { duration: pending.timing.surfaceMs })
@@ -928,7 +941,7 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
     $('afterword-main').textContent = '익숙한 길이 전보다 어둡게 느껴질 때, 실제로 무엇이 달라졌는지 궁금해집니다. 도시가 밝아졌다는 말만으로는 동네마다 생긴 변화를 알 수 없습니다. 그래서 빛을 평균값 하나로만 보여 주지 않고, 원래의 위치에 높이로 세웠습니다. 멀리서는 도시의 모양을, 가까이서는 그 안의 차이를 봅니다. 익숙한 곳을 찾아본 뒤 처음의 전체 모습으로 돌아와 보세요.';
     $('afterword-update').textContent = isMonthly ? '같은 달을 비교해도 날씨와 관측 품질의 영향은 남습니다. 이 표면만으로 변화의 원인이나 도시의 사정을 단정할 수는 없습니다.' : eligiblePlaceStories(state.data).length ? '빛이 줄었다는 사실만으로 그곳의 사정을 알 수는 없습니다. 장소의 변화에서는 주민 이주나 시설 개장 같은 공식 기록을 관측 옆에 놓았습니다. 같은 빛의 변화라도, 그곳에서 일어난 일에 따라 다르게 읽힐 수 있습니다.' : '빛이 줄었다는 사실만으로 그곳의 사정을 알 수는 없습니다. 이 작품은 도시를 한 숫자로 이해할 때 놓치는 곳을 보여 주려 합니다.';
     $('guide-height').textContent = `밝기 장면은 ${observation()}, 변화 장면은 같은 위치의 ${periodName(baseline())} 값을 뺀 차이입니다. 큰 값과 작은 값을 함께 보기 위해 비선형 높이를 사용합니다.`;
-    $('guide-color').textContent = '변화 장면의 금빛은 증가, 푸른빛은 감소입니다. 등고선은 같은 표시 높이를 잇습니다. 선 한 줄이 하나의 관측 시점을 뜻하지 않습니다. 밝기 장면의 색과 그림자는 고정 조명입니다.';
+    $('guide-color').textContent = '변화 장면의 금빛·푸른빛은 기준 관측 대비 증가·감소입니다. 밝기 장면에서 관측을 넘길 때에는 지금 연결하는 두 관측 사이에서 올라가는 자리에 금빛, 내려가는 자리에 푸른 잔광이 나타납니다. 빛줄기와 잔광은 실제 두 높이 사이의 움직임을 읽기 위한 표현이며, 별도 관측이나 입자 수가 아닙니다. 전환이 끝나면 사라집니다. 등고선은 같은 표시 높이를 잇으며, 한 줄이 한 해를 뜻하지 않습니다.';
     $('guide-time').textContent = isMonthly ? `각 연도의 ${data.period.month}월 실제 관측을 고릅니다. 재생은 공개된 관측의 순서이며 새 자료의 실시간 도착이 아닙니다. 그래프의 선은 두 시점을 연결할 뿐, 사이의 관측이나 연속 추세를 뜻하지 않습니다.` : '연도별 실제 관측을 고릅니다. 연도 재생은 공개된 과거 관측의 순서이며, 새로운 자료가 도착했다는 알림이나 실시간 측정이 아닙니다.';
     $('source-title').textContent = '자료는 어떻게 작품이 될까';
     $('source-lead').textContent = isMonthly ? '같은 달의 밤을 같은 좌표에서 비교합니다. 장기 변화와 최근 관측은 서로 다른 자료를 사용하는 별도의 판입니다. 두 판의 수치를 직접 이어 붙이지 않습니다.' : '한 장의 야경으로는 여러 해 동안 어디서 빛이 달라졌는지 알기 어렵습니다. 야간광은 익숙한 밤을 같은 좌표의 관측으로 다시 볼 수 있게 합니다. 빛의 양뿐 아니라 그 빛이 놓인 자리를 함께 살펴보려는 이유입니다.';

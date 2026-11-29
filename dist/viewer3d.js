@@ -4,7 +4,7 @@ import { RoomEnvironment } from './vendor/RoomEnvironment.js';
 import { LineSegments2 } from './vendor/LineSegments2.js';
 import { LineSegmentsGeometry } from './vendor/LineSegmentsGeometry.js';
 import { LineMaterial } from './vendor/LineMaterial.js';
-import { compatibleSurface, createSurfaceTransition } from './surface-transition.mjs?v=47a0cd0446a3';
+import { compatibleSurface, createSurfaceTransition, observedLightField, lightDeltaStrength, lightEnvelope, LIGHT_GAIN, LIGHT_LOSS } from './surface-transition.mjs?v=e26b07f02b1d';
 
 // Three.js 0.187.0, distributed locally under the included MIT license.
 // Geometry packets preserve the original Blender display geometry; values are never inferred from images.
@@ -335,20 +335,29 @@ export class ReliefViewer {
       for (const line of group.children.filter(item => item.isLineSegments2)) {
         const attribute = line.geometry.getAttribute('instanceStart'), buffer = attribute.data;
         const exact = new Float32Array(buffer.array), other = new Float32Array(exact);
+        const delta = new Float32Array(exact.length / 3);
         for (let i = 0; i < other.length; i += 3) {
           const z = sampler.height(exact[i], exact[i + 1]);
-          other[i + 2] = z === null ? exact[i + 2] : z;
+          const own = (entering ? nextSampler : previousSampler).height(exact[i], exact[i + 1]);
+          // Retain the contour's small lift above its own observed triangle.
+          // This offset must not be mistaken for a change in observed light.
+          other[i + 2] = z === null || own === null ? exact[i + 2] : z + exact[i + 2] - own;
+          delta[i / 3] = z === null || own === null ? 0 : entering ? own - z : z - own;
         }
-        contourTracks.push({ line, buffer, exact, other, entering, transparent: line.material.transparent, opacity: line.material.opacity });
+        const colorBuffer = line.geometry.getAttribute('instanceColorStart').data;
+        contourTracks.push({ line, buffer, exact, other, delta, colorBuffer, colors: new Float32Array(colorBuffer.array), entering, transparent: line.material.transparent, opacity: line.material.opacity });
         line.material.transparent = true; line.material.needsUpdate = true; line.frustumCulled = false;
       }
     };
     trackContours(this.dynamic, nextSampler, false); trackContours(incoming, previousSampler, true);
+    // The static change mode keeps its baseline-relative color language.
+    const light = mode === 'absolute' ? this.buildLightMotion(body, target, contourTracks) : null;
     const oldLabel = this.canvas.getAttribute('aria-label');
     this.canvas.setAttribute('aria-label', `${this.year}년에서 ${year}년으로 시각적 전환 중. 중간 표면은 두 실제 관측 사이의 보간이며 별도 관측이 아닙니다.`);
     const motion = createSurfaceTransition({ duration, start: performance.now(),
       apply: t => {
         body.morphTargetInfluences[0] = t;
+        light?.update(t);
         for (const track of contourTracks) {
           const { buffer, exact, other, entering, line } = track;
           const mix = entering ? 1 - t : t;
@@ -358,8 +367,10 @@ export class ReliefViewer {
         this.dirty = true;
       },
       finish: complete => {
+        light?.dispose();
         for (const track of contourTracks) {
           track.buffer.array.set(track.exact); track.buffer.needsUpdate = true;
+          track.colorBuffer.array.set(track.colors); track.colorBuffer.needsUpdate = true;
           track.line.material.opacity = track.opacity; track.line.material.transparent = track.transparent; track.line.material.needsUpdate = true;
         }
         if (complete) {
@@ -379,6 +390,73 @@ export class ReliefViewer {
     });
     this.surfaceMotion = motion; motion.tick(performance.now()); this.markerLayer.hidden = true;
     return motion.promise;
+  }
+  buildLightMotion(body, target, contours) {
+    const field = observedLightField(this.frame, target, this.base);
+    if (!field) return null;
+    const envelope = { value: 0 }, layer = new THREE.Group(); this.scene.add(layer);
+    body.geometry.setAttribute('lightDelta', new THREE.BufferAttribute(field.delta, 1));
+    body.material.onBeforeCompile = shader => {
+      shader.uniforms.lightEnvelope = envelope;
+      shader.vertexShader = 'attribute float lightDelta; varying float vLightDelta;\n' + shader.vertexShader;
+      shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLightDelta = lightDelta;');
+      shader.fragmentShader = 'uniform float lightEnvelope; varying float vLightDelta;\n' + shader.fragmentShader;
+      shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        float lightStrength = (1.0 - exp(-abs(vLightDelta) / 0.065)) * lightEnvelope;
+        vec3 lightHue = vLightDelta >= 0.0 ? vec3(1.0, 0.63, 0.19) : vec3(0.12, 0.55, 1.0);
+        totalEmissiveRadiance += lightHue * lightStrength * 0.52;
+      `);
+    };
+    body.material.customProgramCacheKey = () => 'observed-light-motion-v1'; body.material.needsUpdate = true;
+
+    // Short, stationary-in-XY filaments connect the two measured endpoints.
+    // No flying particles, extended heights, or fabricated accumulation.
+    const positions = new Float32Array(field.samples.length * 6), colors = new Float32Array(positions.length);
+    field.samples.forEach((index, sample) => {
+      const p = sample * 6, x = this.base.xy[index * 2], y = this.base.xy[index * 2 + 1];
+      positions.set([x, y, this.frame.z[index], x, y, this.frame.z[index]], p);
+      const hue = field.delta[index] > 0 ? LIGHT_GAIN : LIGHT_LOSS, strength = lightDeltaStrength(field.delta[index]);
+      for (let c = 0; c < 3; c++) colors[p + c] = colors[p + c + 3] = hue[c] * strength;
+    });
+    const threadsGeometry = new THREE.BufferGeometry();
+    threadsGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    threadsGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const threads = new THREE.LineSegments(threadsGeometry, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    threads.frustumCulled = false; threads.renderOrder = 3; layer.add(threads);
+
+    // A faint previous outline holds the departing light in place for an
+    // instant. Dark (unchanged) vertices add nothing under additive blending.
+    const ghosts = contours.filter(track => !track.entering).map(track => {
+      const geometry = new LineSegmentsGeometry().setPositions(track.exact), ghostColors = new Float32Array(track.exact.length);
+      for (let i = 0; i < track.delta.length; i++) {
+        const hue = track.delta[i] >= 0 ? LIGHT_GAIN : LIGHT_LOSS, strength = lightDeltaStrength(track.delta[i]);
+        for (let c = 0; c < 3; c++) ghostColors[i * 3 + c] = hue[c] * strength;
+      }
+      geometry.setColors(ghostColors);
+      const ghost = new LineSegments2(geometry, new LineMaterial({ vertexColors: true, worldUnits: true, linewidth: .025, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+      ghost.frustumCulled = false; ghost.renderOrder = 3; layer.add(ghost); return ghost;
+    });
+    return {
+      update: t => {
+        const glow = lightEnvelope(t); envelope.value = glow;
+        threads.material.opacity = glow * .8;
+        field.samples.forEach((index, sample) => { positions[sample * 6 + 5] = this.frame.z[index] + field.delta[index] * t; });
+        threadsGeometry.attributes.position.needsUpdate = true;
+        for (const ghost of ghosts) ghost.material.opacity = glow * (1 - t) * .42;
+        for (const track of contours) {
+          for (let i = 0; i < track.delta.length; i++) {
+            const hue = track.delta[i] >= 0 ? LIGHT_GAIN : LIGHT_LOSS;
+            const amount = lightDeltaStrength(track.delta[i]) * glow * .95;
+            for (let c = 0; c < 3; c++) {
+              const p = i * 3 + c;
+              track.colorBuffer.array[p] = track.colors[p] + (hue[c] - track.colors[p]) * amount;
+            }
+          }
+          track.colorBuffer.needsUpdate = true;
+        }
+      },
+      dispose: () => { envelope.value = 0; this.scene.remove(layer); disposeGroup(layer); },
+    };
   }
   crossfadeSurface(target, year, { duration = 700 } = {}) {
     // A changed footprint cannot be morphed. Blend the two exact observed

@@ -229,3 +229,7 @@
 @media(max-width:700px){.art-first:not(.records-open) .toolbar-actions>button{font-size:12px}.art-first:not(.records-open) .reading-line{font-size:11px}.art-first:not(.records-open) .reading-line button{font-size:11px}}
 
 .art-first .toolbar-actions .mode-switch{order:1}.art-first #cinema-toggle{order:2}.art-first #explore-toggle{order:3}
+@media(max-width:700px){
+ .art-first .year-heading{max-width:100%;flex-shrink:1;flex-wrap:wrap;justify-content:flex-end;gap:4px 10px}
+ .art-first .year-heading span{max-width:100%;white-space:normal}
+}
