@@ -36,7 +36,7 @@ const vertexData = `varying vec3 vLight; varying vec3 vRelief; attribute vec3 li
 // All luminous responses use one fixed display-height scale across cities and
 // years. Fine engraving and grain are material, never additional observations.
 function surfaceMaterial() {
-  const material = new THREE.MeshStandardMaterial({ color: new THREE.Color(.024, .018, .012), metalness: .50, roughness: .43, envMapIntensity: .09, side: THREE.DoubleSide });
+  const material = new THREE.MeshStandardMaterial({ color: new THREE.Color(.018, .014, .009), metalness: .68, roughness: .34, envMapIntensity: .075, side: THREE.DoubleSide });
   material.onBeforeCompile = shader => {
     shader.uniforms.uTrace = traceUniform;
     shader.vertexShader = vertexData + '\n' + shader.vertexShader;
@@ -48,23 +48,23 @@ function surfaceMaterial() {
       float rise = (1.0 - exp(-max(0.0,vLight.y) / .10)) * uTrace;
       float retreat = (1.0 - exp(-max(0.0,vLight.z) / .10)) * uTrace;
       float grain = fract(sin(dot(vRelief.xy, vec2(127.1,311.7))) * 43758.5453);
-      float linePhase = vRelief.z / .11;
+      float linePhase = vRelief.z / .055;
       float lineDistance = abs(fract(linePhase + .5) - .5);
-      float engraving = 1.0 - smoothstep(.018, .018 + max(fwidth(linePhase)*.7,.025), lineDistance);
+      float engraving = 1.0 - smoothstep(.045, .045 + max(fwidth(linePhase)*.65,.025), lineDistance);
       diffuseColor.rgb *= .86 + grain * .19;
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.18,.082,.019), memory*.52 + rise*.18);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.07,.036,.011), memory*.18 + rise*.10);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.028,.061,.085), retreat*.23);
-      diffuseColor.rgb += engraving * vec3(.085,.038,.009) * (.36 + memory*.5);
+      diffuseColor.rgb += engraving * vec3(.11,.058,.018) * (.6 + memory*.35);
     `);
     shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
       #include <emissivemap_fragment>
-      totalEmissiveRadiance += vec3(1.2,.41,.055) * memory * .95;
-      totalEmissiveRadiance += vec3(2.8,1.22,.19) * rise * 1.2;
+      totalEmissiveRadiance += vec3(.8,.29,.035) * memory * .045;
+      totalEmissiveRadiance += vec3(1.8,.73,.11) * rise * .18;
       totalEmissiveRadiance += vec3(.055,.13,.18) * retreat * .12;
-      totalEmissiveRadiance += engraving * vec3(.32,.15,.035) * (.20 + memory*.45 + rise*.55);
+      totalEmissiveRadiance += engraving * vec3(.80,.45,.13) * (.52 + memory*.42 + rise*.90);
     `);
   };
-  material.customProgramCacheKey = () => 'night-print-luminous-surface-1';
+  material.customProgramCacheKey = () => 'night-print-luminous-surface-2';
   return material;
 }
 function veilMaterial(fraction) {
@@ -76,16 +76,27 @@ function veilMaterial(fraction) {
       void main(){
         float amount=(1.0-exp(-max(0.0,vLight.z)/.055))*uTrace;
         if(amount<.002) discard;
-        float band=abs(fract(vRelief.z/.11+.5)-.5);
-        float edge=1.0-smoothstep(.025,.025+max(fwidth(vRelief.z/.11)*.8,.025),band);
+        float band=abs(fract(vRelief.z/.055+.5)-.5);
+        float edge=1.0-smoothstep(.025,.025+max(fwidth(vRelief.z/.055)*.8,.025),band);
         float silk=.84+.16*sin(vRelief.x*8.0+vRelief.y*5.0);
-        gl_FragColor=vec4(vec3(.17,.46,.66)*(1.0+edge*.75),amount*(.20+.32*uLayer)*silk);
+        gl_FragColor=vec4(vec3(.17,.46,.66)*(1.0+edge*.75),amount*(.025+.10*uLayer)*silk);
       }`,
   });
 }
-function createSurface(snapshot) {
+function createSurface(snapshot, base) {
   const group = new THREE.Group(), geometry = meshGeometry(snapshot), material = surfaceMaterial();
   const body = new THREE.Mesh(geometry, material); body.castShadow = true; body.receiveShadow = true; body.frustumCulled = false; group.add(body);
+  // The original non-observation plinth restores a physical edge underneath
+  // the measured surface. Its flat height is never interpreted as radiance.
+  if (base?.base_positions?.length && base.base_triangles?.length) {
+    const foundation = new THREE.BufferGeometry();
+    foundation.setAttribute('position',new THREE.BufferAttribute(base.base_positions.slice(),3));
+    foundation.setIndex(new THREE.BufferAttribute(base.base_triangles,1));
+    if(base.base_normals) foundation.setAttribute('normal',new THREE.BufferAttribute(base.base_normals.slice(),3));
+    else foundation.computeVertexNormals();
+    const plinth = new THREE.Mesh(foundation,new THREE.MeshStandardMaterial({color:new THREE.Color(.012,.017,.025),metalness:.62,roughness:.37,envMapIntensity:.05,flatShading:true,side:THREE.DoubleSide}));
+    plinth.castShadow=true;plinth.receiveShadow=true;plinth.scale.z=2.4;group.add(plinth);
+  }
   const veils = [.3,.65,1].map(fraction => {
     const geometry = meshGeometry(snapshot), mesh = new THREE.Mesh(geometry, veilMaterial(fraction));
     mesh.visible = false; mesh.frustumCulled = false; mesh.renderOrder = 3 + fraction; group.add(mesh); return { mesh, fraction };
@@ -158,12 +169,12 @@ function createBloom() {
   const blur = new THREE.ShaderMaterial({ uniforms:{ tInput:{value:null},uStep:{value:new THREE.Vector2()} }, depthTest:false,depthWrite:false,vertexShader,
     fragmentShader:'varying vec2 vUv; uniform sampler2D tInput; uniform vec2 uStep; void main(){vec3 c=texture2D(tInput,vUv).rgb*.227027; c+=(texture2D(tInput,vUv+uStep*1.384615).rgb+texture2D(tInput,vUv-uStep*1.384615).rgb)*.316216; c+=(texture2D(tInput,vUv+uStep*3.230769).rgb+texture2D(tInput,vUv-uStep*3.230769).rgb)*.070270; gl_FragColor=vec4(c,1.);}' });
   const composite = new THREE.ShaderMaterial({uniforms:{tInput:{value:targets[0].texture}},transparent:true,blending:THREE.AdditiveBlending,depthTest:false,depthWrite:false,vertexShader,
-    fragmentShader:'varying vec2 vUv; uniform sampler2D tInput; void main(){gl_FragColor=vec4(texture2D(tInput,vUv).rgb*.40,1.);}' });
+    fragmentShader:'varying vec2 vUv; uniform sampler2D tInput; void main(){gl_FragColor=vec4(texture2D(tInput,vUv).rgb*.16,1.);}' });
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2,2),blur); quadScene.add(quad);
   const glowScene = new THREE.Scene(); glowScene.background=new THREE.Color(0);
   const glowMaterial = new THREE.ShaderMaterial({uniforms:{uTrace:traceUniform},side:THREE.DoubleSide,toneMapped:false,
     vertexShader:`${vertexData}\nvoid main(){vLight=lightField;vRelief=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader:'varying vec3 vLight; varying vec3 vRelief; uniform float uTrace; void main(){float m=(1.-exp(-max(0.,vLight.x)/.20))*uTrace;float r=(1.-exp(-max(0.,vLight.y)/.10))*uTrace;gl_FragColor=vec4(vec3(1.,.38,.06)*(m*.70+r*1.1),1.);}' });
+    fragmentShader:'varying vec3 vLight; varying vec3 vRelief; uniform float uTrace; void main(){float m=(1.-exp(-max(0.,vLight.x)/.20))*uTrace;float r=(1.-exp(-max(0.,vLight.y)/.10))*uTrace;float d=abs(fract(vRelief.z/.055+.5)-.5);float line=1.-smoothstep(.045,.045+max(fwidth(vRelief.z/.055)*.65,.025),d);gl_FragColor=vec4(vec3(1.,.43,.10)*(m*.15+r*.45)*line,1.);}' });
   let glow;
   return {
     resize(width,height){size.set(Math.max(1,Math.round(width*.4)),Math.max(1,Math.round(height*.4))); targets.forEach(t=>t.setSize(size.x,size.y));},
@@ -182,24 +193,24 @@ function setup() {
   renderer = new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
   renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.65));renderer.outputColorSpace=THREE.SRGBColorSpace;
   renderer.toneMapping=THREE.AgXToneMapping;renderer.toneMappingExposure=1.24;
-  renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;
+  renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.VSMShadowMap;
   const canvas=renderer.domElement;canvas.tabIndex=0;canvas.setAttribute('role','img');host.append(canvas);
   scene=new THREE.Scene();scene.background=new THREE.Color('#080b10');scene.fog=new THREE.Fog('#080b10',45,110);
   camera=new THREE.PerspectiveCamera(36,1,.1,180);camera.up.set(0,0,1);
   controls=new OrbitControls(camera,canvas);controls.enableDamping=!reduced.matches;controls.dampingFactor=.075;controls.rotateSpeed=.6;
   controls.minPolarAngle=.13;controls.maxPolarAngle=Math.PI*.48;controls.enablePan=false;
   controls.addEventListener('change',()=>{dirty=true;});
-  const pmrem=new THREE.PMREMGenerator(renderer),room=new RoomEnvironment();scene.environment=pmrem.fromScene(room,.04).texture;scene.environmentIntensity=.22;room.dispose();pmrem.dispose();
+  const pmrem=new THREE.PMREMGenerator(renderer),room=new RoomEnvironment();scene.environment=pmrem.fromScene(room,.04).texture;scene.environmentIntensity=.16;room.dispose();pmrem.dispose();
   scene.add(new THREE.HemisphereLight(0xbac8de,0x251605,.65));
   const lamp=(color,intensity,position,cast=false)=>{
     const light=new THREE.DirectionalLight(color,intensity);light.position.set(...position);light.castShadow=cast;
-    if(cast){light.shadow.mapSize.set(1536,1536);Object.assign(light.shadow.camera,{left:-15,right:15,top:15,bottom:-15,near:.1,far:55});light.shadow.bias=-.0002;light.shadow.normalBias=.018;}
+    if(cast){light.shadow.mapSize.set(1536,1536);Object.assign(light.shadow.camera,{left:-15,right:15,top:15,bottom:-15,near:.1,far:55});light.shadow.bias=-.0002;light.shadow.normalBias=.018;light.shadow.radius=7;light.shadow.blurSamples=12;}
     scene.add(light,light.target);
   };
-  lamp(0xffd4a3,3.3,[-9,-6,16],true);lamp(0x94bde9,2.7,[8,9,13]);lamp(0xffdfa7,2.6,[10,-2,7]);lamp(0xe4eef7,1.1,[-3,-12,4]);
+  lamp(0xffd4a3,3.3,[-5,-2,10],true);lamp(0x94bde9,2.3,[3,8,10]);lamp(0xffdfa7,2.2,[8,0,6]);lamp(0xe4eef7,.85,[-2,-10,5]);
   const floor=new THREE.Mesh(new THREE.PlaneGeometry(200,200),new THREE.MeshBasicMaterial({map:charcoalGround(),toneMapped:false}));
-  const shadow=new THREE.Mesh(new THREE.PlaneGeometry(200,200),new THREE.ShadowMaterial({opacity:.34,depthWrite:false}));
-  floor.position.z=-.75;shadow.position.z=-.745;shadow.receiveShadow=true;scene.add(floor,shadow);
+  const shadow=new THREE.Mesh(new THREE.PlaneGeometry(200,200),new THREE.ShadowMaterial({opacity:.25,depthWrite:false}));
+  floor.position.z=-.6;shadow.position.z=-.595;shadow.receiveShadow=true;scene.add(floor,shadow);
   bloom=createBloom();
   const resize=()=>{const {width,height}=host.getBoundingClientRect();if(!width||!height)return;renderer.setSize(width,height,false);bloom.resize(width,height);camera.aspect=width/height;camera.updateProjectionMatrix();if(home)resetView();dirty=true;};
   new ResizeObserver(resize).observe(host);resize();
@@ -226,7 +237,7 @@ function setup() {
 function resetView() {
   if(!home)return;
   const vfov=THREE.MathUtils.degToRad(camera.fov),hfov=2*Math.atan(Math.tan(vfov/2)*Math.max(.35,camera.aspect));
-  const distance=home.radius/Math.sin(Math.min(vfov,hfov)/2)*(camera.aspect>1?.85:1.06);
+  const distance=home.radius/Math.sin(Math.min(vfov,hfov)/2)*(1.06-.28*Math.max(0,Math.min(1,(camera.aspect-1)/.35)));
   controls.target.copy(home.center);camera.position.copy(home.center).addScaledVector(new THREE.Vector3(1.05,-1.5,1.28).normalize(),distance);
   controls.maxDistance=distance*1.8;controls.minDistance=distance*.35;controls.update();dirty=true;
 }
@@ -260,9 +271,10 @@ async function loadRegion(id){
     const [base,...frames]=await Promise.all([packet(selected.webgl.static_url),...ordered.map(item=>packet(item.url))]);
     if(request!==generation)return;
     const model=createSurfaceSequence(base,frames);if(!model)throw new Error('Invalid observed surface');
-    candidate=createSurface(model.snapshots[0]);
+    candidate=createSurface(model.snapshots[0],base);
     const bounds=new THREE.Box3();
     for(const snapshot of model.snapshots)for(let i=0;i<model.count;i++)if(snapshot.observed[i])bounds.expandByPoint(new THREE.Vector3(snapshot.positions[i*3],snapshot.positions[i*3+1],snapshot.z[i]));
+    if(base.base_positions) for(let i=0;i<base.base_positions.length;i+=3) bounds.expandByPoint(new THREE.Vector3(base.base_positions[i],base.base_positions[i+1],base.base_positions[i+2]*2.4));
     const center=bounds.getCenter(new THREE.Vector3());candidate.group.position.set(-center.x,-center.y,.12);
     const old=sculpture;surface=candidate;sculpture=candidate.group;candidate=null;
     scene.add(sculpture);sequence=model;observations=ordered;currentRegion=id;sample={};lastSample='';

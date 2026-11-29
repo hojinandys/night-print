@@ -30,7 +30,7 @@ class Vector {
   copy(v) { return this.set(v.x, v.y, v.z); }
 }
 class Group {
-  constructor() { this.children = []; this.position = new Vector(); this.userData = {}; }
+  constructor() { this.children = []; this.position = new Vector(); this.scale = new Vector(1, 1, 1); this.userData = {}; }
   add(...items) { for (const item of items) { item.parent?.remove(item); this.children.push(item); item.parent = this; } }
   remove(item) { this.children = this.children.filter(child => child !== item); item.parent = null; }
   clear() { for (const item of [...this.children]) this.remove(item); }
@@ -202,4 +202,33 @@ test('reduced motion settles on an exact observation and advances only on explic
   h.$('gallery-replay').click();
   assert.equal(h.context.player.index, 2);
   assert.equal(h.$('gallery-replay').textContent, '처음 관측');
+});
+
+
+test('the original plinth frames the artwork without modifying observations and is disposed on region replacement', async () => {
+  const foundation = {
+    ...base,
+    base_positions: new Float32Array([-4,-3,-.1, 4,-3,-.1, 4,5,-.1, -4,5,-.1]),
+    base_triangles: new Uint32Array([0,1,2,0,2,3]),
+    base_normals: new Float32Array([0,0,1, 0,0,1, 0,0,1, 0,0,1]),
+  };
+  const original = Array.from(foundation.base_positions);
+  const h = harness(async url => url.endsWith('/static') ? foundation : frame(Number(url.split('/').at(-1))));
+  await h.context.loadRegion('seoul');
+  const visible = h.context.surface, veils = new Set(visible.veils.map(veil => veil.mesh));
+  const plinth = visible.group.children.find(child => child !== visible.body && !veils.has(child));
+  assert.ok(plinth, 'The supplied non-observation foundation is rendered separately from the measured body');
+  assert.deepEqual(Array.from(visible.body.geometry.attributes.position.array).filter((_, i) => i % 3 === 2), Array.from(frame().z));
+  assert.deepEqual(Array.from(plinth.geometry.attributes.position.array), original);
+  assert.ok(Math.abs(visible.group.position.x) < 1e-12);
+  assert.equal(visible.group.position.y, -1, 'Framing includes the wider foundation, rather than only the observed grid');
+  const minBaseZ = Math.min(...original.filter((_, i) => i % 3 === 2)) * plinth.scale.z;
+  assert.equal(h.context.home.center.z, (minBaseZ + 2) / 2 + visible.group.position.z);
+  advance(h, 0, 3400);
+  assert.deepEqual(Array.from(plinth.geometry.attributes.position.array), original, 'Light motion cannot deform the foundation');
+  assert.deepEqual(Array.from(foundation.base_positions), original, 'Source geometry remains unchanged');
+  await h.context.loadRegion('busan');
+  assert.equal(plinth.geometry.disposed, true);
+  assert.equal(plinth.material.disposed, true);
+  assert.equal(h.context.scene.children.length, 1);
 });
