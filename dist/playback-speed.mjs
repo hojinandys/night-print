@@ -25,10 +25,12 @@ export function createPlaybackSpeed({ read = () => null, write = () => {} } = {}
     timing({ reducedMotion = false } = {}) {
       // Each consumer takes one snapshot. An in-flight transition or viewing
       // interval keeps its deadline when the user changes the next speed.
+      // Give the changing light more of each step while preserving its total
+      // rhythm: 2900 ms for 3D and 2650 ms for image fallback at 1×.
       return Object.freeze({
-        surfaceMs: reducedMotion ? 0 : 1100 / rate,
-        imageMs: reducedMotion ? 0 : 850 / rate,
-        dwellMs: (reducedMotion ? 3200 : 1800) / rate,
+        surfaceMs: reducedMotion ? 0 : 1900 / rate,
+        imageMs: reducedMotion ? 0 : 1650 / rate,
+        dwellMs: (reducedMotion ? 3200 : 1000) / rate,
       });
     },
   };

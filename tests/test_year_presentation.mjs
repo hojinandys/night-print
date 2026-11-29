@@ -62,20 +62,20 @@ test('a failed transition clears its range label and retains the previous actual
 });
 test('a speed change during a manual year transition keeps that animation and the committed year intact',async()=>{
   const h=harness(),completion=h.context.presentYear(0,4);
-  assert.deepEqual(h.durations,[2200]);
+  assert.deepEqual(h.durations,[3800]);
   h.playbackSpeed.set(0.25);
-  assert.equal(h.context.pendingYearPresentation.timing.surfaceMs,2200);
+  assert.equal(h.context.pendingYearPresentation.timing.surfaceMs,3800);
   assert.equal(h.state.yearIndex,2);
   h.resolve(true);assert.equal(await completion,true);
   assert.deepEqual(h.commits,[0]);
   assert.equal(await h.context.presentYear(1,4),true);
-  assert.deepEqual(h.durations,[2200,4400]);
+  assert.deepEqual(h.durations,[3800,7600]);
   assert.deepEqual(h.commits,[0,1]);
 });
 test('the overview follows the same speed selection as a regional 3D scene',async()=>{
   const h=harness({all:true});h.playbackSpeed.set(0.25);
   const completion=h.context.presentYear(1,4);
-  assert.deepEqual(h.durations,[3400]);
+  assert.deepEqual(h.durations,[6600]);
   h.resolve(true);assert.equal(await completion,true);
 });
 test('all overview images receive the same snapshotted fade duration',async()=>{
@@ -88,6 +88,6 @@ test('all overview images receive the same snapshotted fade duration',async()=>{
   vm.runInContext(appFunction('fadeYearImages'),context);
   const pending={animations:[],overlays:[],timing:createPlaybackSpeed().timing()};
   assert.equal(await context.fadeYearImages(1,pending),true);
-  assert.deepEqual(durations,[1700,1700,1700]);
+  assert.deepEqual(durations,[3300,3300,3300]);
   assert.equal(pending.overlays.length,3);
 });

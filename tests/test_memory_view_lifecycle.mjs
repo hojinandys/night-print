@@ -73,12 +73,16 @@ test('persistent memory survives same-observation rebuilds and disposes only whe
   assert.equal(views.at(-1).disposed, true);
 });
 
-test('moving memory restores source on cancel and retains target after completed motion', () => {
-  const { viewer } = harness();
+test('moving memory restores source on cancel and adopts the completed strokes without rebuilding', () => {
+  const { viewer, views } = harness();
   const before = record('before'), after = record('after', 3), target = { z: new Float32Array([2]) };
   viewer.setLightMemory(before, viewer.frame);
   const sourceView = viewer.memoryView;
   const cancelled = viewer.buildLightMotion(null, target, [], after);
+  const cancelledView = views.at(-1);
+  assert.notEqual(cancelledView, sourceView);
+  assert.equal(views.length, 2);
+  assert.ok(viewer.scene.children.includes(cancelledView.group));
   assert.equal(viewer.memoryMoving, true);
   assert.equal(sourceView.group.visible, false);
   cancelled.update(.6); cancelled.finish(false);
@@ -86,12 +90,30 @@ test('moving memory restores source on cancel and retains target after completed
   assert.equal(viewer.memoryView, sourceView);
   assert.equal(sourceView.group.visible, true);
   assert.equal(sourceView.disposed, false);
+  assert.equal(cancelledView.disposed, true);
+  assert.equal(cancelledView.group.parent, null);
+  assert.ok(viewer.scene.children.includes(sourceView.group));
+  assert.equal(views.length, 2, 'Cancellation restores the exact old strokes rather than rebuilding them');
   const completed = viewer.buildLightMotion(null, target, [], after);
-  completed.update(1); completed.finish(true);
+  const movingView = views.at(-1);
+  assert.notEqual(movingView, sourceView);
+  assert.equal(views.length, 3);
+  completed.update(.8); completed.update(1); completed.finish(true);
   assert.equal(viewer.memoryMoving, false);
   assert.equal(viewer.lightMemory, after);
   assert.equal(viewer.memoryFrame, target);
   assert.equal(sourceView.disposed, true);
+  assert.equal(sourceView.group.parent, null);
+  assert.equal(viewer.memoryView, movingView, 'Arrival owns the same in-flight geometry and material');
+  assert.equal(movingView.disposed, false);
+  assert.equal(movingView.group.parent, viewer.scene);
+  assert.equal(views.length, 3, 'Completing a transition must not invoke buildMemoryTraces again');
+  assert.equal(movingView.ticks.at(-1), 1);
+  assert.equal(viewer.canvas.dataset.lightMemoryLayers, '3');
+  viewer.setLightMemory({ ...after }, target);
+  assert.equal(viewer.memoryView, movingView, 'The following observation commit retains the adopted view');
+  assert.equal(views.length, 3);
+  assert.equal(movingView.disposed, false);
   viewer.renderViews();
   assert.equal(viewer.memoryView.group.visible, true, 'The reached observation keeps its memory without a running animation');
 });

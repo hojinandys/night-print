@@ -42,14 +42,14 @@ test('changing speed during viewing preserves the pending interval without repea
     delayMs: () => speed.timing().dwellMs, ...timing });
   const completion = playback.start([0, 1, 2]);
   await settle();
-  assert.equal(timing.scheduled[0].delay, 3600);
+  assert.equal(timing.scheduled[0].delay, 2000);
   timing.advance(500); speed.set(2); await settle();
   assert.equal(playback.playing, true);
   assert.equal(timing.cancelled.length, 0);
-  timing.advance(3099); await settle(); assert.deepEqual(shown, [0]);
+  timing.advance(1499); await settle(); assert.deepEqual(shown, [0]);
   timing.advance(1); await settle(); assert.deepEqual(shown, [0, 1]);
-  assert.equal(timing.scheduled[1].delay, 900);
-  timing.advance(899); await settle(); assert.deepEqual(shown, [0, 1]);
+  assert.equal(timing.scheduled[1].delay, 500);
+  timing.advance(499); await settle(); assert.deepEqual(shown, [0, 1]);
   timing.advance(1); assert.equal(await completion, true);
   assert.deepEqual(shown, [0, 1, 2]);
 });
@@ -61,8 +61,8 @@ test('a speed selected while loading controls the full next viewing interval', a
   const completion = playback.start([0, 1]);
   speed.set(0.25); timing.advance(8000); await settle();
   assert.equal(timing.pending, 0); assert.deepEqual(shown, []);
-  loading.resolve(); await settle(); assert.equal(timing.scheduled[0].delay, 7200);
-  timing.advance(7199); await settle(); assert.deepEqual(shown, [0]);
+  loading.resolve(); await settle(); assert.equal(timing.scheduled[0].delay, 4000);
+  timing.advance(3999); await settle(); assert.deepEqual(shown, [0]);
   timing.advance(1); assert.equal(await completion, true); assert.deepEqual(shown, [0, 1]);
 });
 

@@ -4,14 +4,16 @@ import { RoomEnvironment } from './vendor/RoomEnvironment.js';
 import { LineSegments2 } from './vendor/LineSegments2.js';
 import { LineSegmentsGeometry } from './vendor/LineSegmentsGeometry.js';
 import { LineMaterial } from './vendor/LineMaterial.js';
+import { selectTraceSegments, traceFlow } from './light-trace-flow.mjs?v=3abccbbfe6a7';
 import { buildLightMemory } from './light-memory.mjs?v=1dea91f9468b';
-import { compatibleSurface, createSurfaceTransition, lightDeltaStrength, lightEnvelope, LIGHT_GAIN, LIGHT_LOSS } from './surface-transition.mjs?v=e26b07f02b1d';
+import { compatibleSurface, createSurfaceTransition, lightDeltaStrength, LIGHT_LOSS } from './surface-transition.mjs?v=e26b07f02b1d';
 
 // Three.js 0.187.0, distributed locally under the included MIT license.
 // Geometry packets preserve the original Blender display geometry; values are never inferred from images.
 const packetCache = new Map();
 const interactionCache = new Map();
 const lightMemoryCache = new Map();
+const traceSegmentsCache = new WeakMap();
 async function readLightMemory(region, year, base) {
   const ordered = [...(region.webgl?.frames?.absolute || [])].sort((a, b) => Number(a.year) - Number(b.year));
   const index = ordered.findIndex(item => Number(item.year) === Number(year));
@@ -423,7 +425,7 @@ export class ReliefViewer {
     this.canvas.dataset.lightMemoryLayers = String(record?.model?.layers.length || 0);
   }
   buildMemoryTraces(fromFrame, toFrame, fromRecord, toRecord) {
-    const group = new THREE.Group(), tracks = [];
+    const group = new THREE.Group(), tracks = [], flowState = { amount: 0, edge: 0, direction: 0 };
     const fromLayers = new Map((fromRecord?.model?.layers || []).map(layer => [layer.toIndex, layer]));
     const toLayers = new Map((toRecord?.model?.layers || []).map(layer => [layer.toIndex, layer]));
     const ids = [...new Set([...fromLayers.keys(), ...toLayers.keys()])].sort((a, b) => a - b);
@@ -431,48 +433,60 @@ export class ReliefViewer {
     const before = surfaceSampler(this.base, fromFrame), after = fromFrame === toFrame ? before : surfaceSampler(this.base, toFrame);
     // A fixed per-layer sample set prevents older etchings from jumping when
     // a new layer is deposited or an exhausted layer disappears.
-    const budget = 2100;
+    const budget = 4200;
     for (const id of ids) {
       const born = history?.[id]; if (!born?.p?.length) continue;
       const old = fromLayers.get(id), next = toLayers.get(id);
       const oldSampler = old ? surfaceSampler(this.base, { ...fromFrame, z: old.thickness }) : null;
       const nextSampler = next === old && fromFrame === toFrame ? oldSampler : next ? surfaceSampler(this.base, { ...toFrame, z: next.thickness }) : null;
-      const sourceGeometry = lineGeometry(born.p, born.n, 3), source = sourceGeometry.attributes.position.array;
-      const stride = Math.max(1, Math.ceil(source.length / 6 / budget));
-      const positions = [], zFrom = [], zTo = [], amountFrom = [], amountTo = [];
-      for (let i = 0; i < source.length; i += 6 * stride) {
+      let segments = traceSegmentsCache.get(born);
+      if (!segments) { segments = selectTraceSegments(born.p, born.n, budget); traceSegmentsCache.set(born, segments); }
+      const positions = [], zFrom = [], zTo = [], amountFrom = [], amountTo = [], phases = [];
+      for (const segment of segments) {
         const endpoints = [];
-        for (const offset of [0, 3]) {
-          const x = source[i + offset], y = source[i + offset + 1];
+        for (const index of [segment.a, segment.b]) {
+          const x = born.p[index * 3], y = born.p[index * 3 + 1];
           const z0 = before.height(x, y), z1 = after.height(x, y);
           if (z0 === null || z1 === null) break;
           endpoints.push({ x, y, z0, z1, a: Math.max(0, oldSampler?.height(x, y) || 0), b: Math.max(0, nextSampler?.height(x, y) || 0) });
         }
         if (endpoints.length !== 2 || endpoints.every(p => Math.max(p.a, p.b) < .0001)) continue;
+        // Never draw a historical contour chord across an unobserved hole.
+        const mx = (endpoints[0].x + endpoints[1].x) / 2, my = (endpoints[0].y + endpoints[1].y) / 2;
+        if (before.height(mx, my) === null || after.height(mx, my) === null) continue;
         for (const p of endpoints) {
-          // Historical contour XY is etched onto the current surface. The
-          // tiny rendering lift avoids z-fighting; it is not another height.
+          // The original adjacent contour segments stay on the current surface.
+          // This tiny rendering lift avoids z-fighting, not a new observed height.
           positions.push(p.x, p.y, p.z0 + .012); zFrom.push(p.z0); zTo.push(p.z1);
-          amountFrom.push(p.a); amountTo.push(p.b);
+          amountFrom.push(p.a); amountTo.push(p.b); phases.push(segment.phase);
         }
       }
-      sourceGeometry.dispose(); if (!positions.length) continue;
+      if (!positions.length) continue;
       const geometry = new LineSegmentsGeometry().setPositions(positions).setColors(new Float32Array(positions.length));
-      const material = new LineMaterial({ vertexColors: true, worldUnits: true, linewidth: .014, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+      const ageFrom = Math.max(0, (fromRecord?.frames.length || 1) - 1 - id);
+      const ageTo = Math.max(0, (toRecord?.frames.length || 1) - 1 - id);
+      const freshnessFrom = Math.exp(-ageFrom * .42), freshnessTo = Math.exp(-ageTo * .42);
+      const material = new LineMaterial({ vertexColors: true, worldUnits: true, linewidth: .026, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
       const line = new LineSegments2(geometry, material); line.renderOrder = 3; line.frustumCulled = false; group.add(line);
-      tracks.push({ position: geometry.getAttribute('instanceStart').data, color: geometry.getAttribute('instanceColorStart').data, zFrom, zTo, amountFrom, amountTo });
+      tracks.push({ position: geometry.getAttribute('instanceStart').data, color: geometry.getAttribute('instanceColorStart').data, material, zFrom, zTo, amountFrom, amountTo, phases, freshnessFrom, freshnessTo });
     }
     return {
       group,
       update: t => {
-        const cooling = lightEnvelope(t);
         for (const track of tracks) {
+          // Age is observation order, never wall-clock time: paused etchings
+          // cannot decay. It separates a new inscription from older amber traces.
+          const freshness = track.freshnessFrom + (track.freshnessTo - track.freshnessFrom) * t;
+          const amber = [1, .38 + .32 * freshness, .065 + .24 * freshness];
+          track.material.linewidth = .013 + .013 * freshness;
           for (let i = 0; i < track.amountFrom.length; i++) {
-            const a = track.amountFrom[i], b = track.amountTo[i], retained = a + (b - a) * t;
-            const strength = lightDeltaStrength(retained);
-            const peel = a > b ? cooling * .72 : 0;
+            const flow = traceFlow(track.amountFrom[i], track.amountTo[i], track.phases[i], t, flowState);
+            const strength = lightDeltaStrength(flow.amount) * (.55 + .75 * freshness);
+            const peel = flow.direction < 0 ? flow.edge * .95 : 0;
+            const glint = flow.direction > 0 ? flow.edge * .22 : 0;
             track.position.array[i * 3 + 2] = track.zFrom[i] + (track.zTo[i] - track.zFrom[i]) * t + .012;
-            for (let c = 0; c < 3; c++) track.color.array[i * 3 + c] = (LIGHT_GAIN[c] + (LIGHT_LOSS[c] - LIGHT_GAIN[c]) * peel) * strength;
+            for (let c = 0; c < 3; c++) track.color.array[i * 3 + c] =
+              (amber[c] + (LIGHT_LOSS[c] - amber[c]) * peel + (1 - amber[c]) * glint) * strength;
           }
           track.position.needsUpdate = true; track.color.needsUpdate = true;
         }
@@ -488,9 +502,19 @@ export class ReliefViewer {
     return {
       update: t => view.update(t),
       finish: complete => {
-        this.scene.remove(view.group); view.dispose(); this.memoryMoving = false;
-        if (complete) this.setLightMemory(targetRecord, target);
-        else if (this.memoryView) this.memoryView.group.visible = true;
+        this.memoryMoving = false;
+        if (complete) {
+          // Adopt the completed strokes intact. Rebuilding at every year-end
+          // causes both a CPU pause and a subtle change in the selected lines.
+          view.update(1);
+          if (this.memoryView) { this.scene.remove(this.memoryView.group); this.memoryView.dispose(); }
+          this.memoryView = view; this.lightMemory = targetRecord; this.memoryFrame = target;
+          view.group.visible = true;
+          this.canvas.dataset.lightMemoryLayers = String(targetRecord?.model?.layers.length || 0);
+        } else {
+          this.scene.remove(view.group); view.dispose();
+          if (this.memoryView) this.memoryView.group.visible = true;
+        }
       },
     };
   }

@@ -61,7 +61,7 @@ test('replay cuts to the fully prepared first observation, dwells, then traces o
   assert.equal(h.state.yearIndex, 0);
   assert.deepEqual(h.movements, []);
   assert.match(h.$('timeline-caption').textContent, /2015년.*첫 관측부터 다시 시작/);
-  assert.equal([...h.waits.values()][0].delay, 3600);
+  assert.equal([...h.waits.values()][0].delay, 2000);
   await h.next();
   assert.equal(h.state.yearIndex, 1); assert.deepEqual(h.movements, [2016]);
   await h.next();
