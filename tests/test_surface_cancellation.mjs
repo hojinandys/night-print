@@ -31,12 +31,12 @@ test('cancelling then choosing another year disposes the cached morph geometry b
     active:true,reduced:{matches:false},dynamic:new Group(),scene:new Group(),sampler:{height:()=>1},markerLayer:{},
     canvas:{getAttribute:()=> '2015 actual',setAttribute(){}},projectMarkers(){},
     buildSurface(group,base,frame){disposeGroup(group);group.add(body(frame));},
-    buildLightMotion(){const accent={updates:[],disposed:false,update(t){this.updates.push(t);},dispose(){this.disposed=true;}};accents.push(accent);return accent;},
+    buildLightMotion(){const accent={updates:[],disposed:false,update(t){this.updates.push(t);},finish(complete){this.disposed=true;this.complete=complete;}};accents.push(accent);return accent;},
   };
   viewer.buildSurface(viewer.dynamic,viewer.base,viewer.frame);
   const oldGeometry=viewer.dynamic.children[0].geometry;
   const context=vm.createContext({viewer,THREE:{Group},packet:async url=>frames[url],surfaceSampler:()=>({height:()=>0}),
-    compatibleSurface,createSurfaceTransition,disposeGroup,performance:{now:()=>0}});
+    compatibleSurface,createSurfaceTransition,disposeGroup,readLightMemory:async()=>null,performance:{now:()=>0}});
   vm.runInContext(`Object.assign(viewer,{${method('cancelSurfaceTransition')},${method('transitionTo')}})`,context);
   const first=viewer.transitionTo(region,2016,'absolute');for(let i=0;i<8;i++)await Promise.resolve();
   assert.ok(viewer.surfaceMotion);viewer.surfaceMotion.tick(400);viewer.cancelSurfaceTransition();
@@ -49,7 +49,9 @@ test('cancelling then choosing another year disposes the cached morph geometry b
   viewer.surfaceMotion.tick(1100);assert.equal(await second,true);
   assert.equal(viewer.dynamic.children[0].geometry.getAttribute('position').array[2],9);
   assert.equal(viewer.surfacePendingCommit,true,'Markers stay hidden until the app commits matching numbers');
-  assert.equal(accents[1].disposed,true,'Arrival restores the exact unaccented observation');
+  assert.equal(accents[1].disposed,true,'Arrival retires the moving trace renderer');
+  assert.equal(accents[1].complete,true,'The trace renderer must commit its surviving target history');
+  assert.equal(accents[0].complete,false,'Cancellation must retain source history');
 });
 test('an incompatible observed footprint forwards the selected speed to its geometry fade',async()=>{
   const calls=[],region={id:'test',webgl:{static_url:'base',frames:{absolute:[{year:2016,url:'next'}]}}};

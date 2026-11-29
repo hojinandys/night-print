@@ -4,12 +4,27 @@ import { RoomEnvironment } from './vendor/RoomEnvironment.js';
 import { LineSegments2 } from './vendor/LineSegments2.js';
 import { LineSegmentsGeometry } from './vendor/LineSegmentsGeometry.js';
 import { LineMaterial } from './vendor/LineMaterial.js';
-import { compatibleSurface, createSurfaceTransition, observedLightField, lightDeltaStrength, lightEnvelope, LIGHT_GAIN, LIGHT_LOSS } from './surface-transition.mjs?v=e26b07f02b1d';
+import { buildLightMemory } from './light-memory.mjs?v=1dea91f9468b';
+import { compatibleSurface, createSurfaceTransition, lightDeltaStrength, lightEnvelope, LIGHT_GAIN, LIGHT_LOSS } from './surface-transition.mjs?v=e26b07f02b1d';
 
 // Three.js 0.187.0, distributed locally under the included MIT license.
 // Geometry packets preserve the original Blender display geometry; values are never inferred from images.
 const packetCache = new Map();
 const interactionCache = new Map();
+const lightMemoryCache = new Map();
+async function readLightMemory(region, year, base) {
+  const ordered = [...(region.webgl?.frames?.absolute || [])].sort((a, b) => Number(a.year) - Number(b.year));
+  const index = ordered.findIndex(item => Number(item.year) === Number(year));
+  if (index < 0) throw new Error('Light history endpoint unavailable');
+  const selected = ordered.slice(0, index + 1);
+  const key = JSON.stringify([region.webgl.static_url, ...selected.map(item => item.url)]);
+  if (!lightMemoryCache.has(key)) {
+    const request = Promise.all(selected.map(item => packet(item.url))).then(frames => ({ key, frames, model: buildLightMemory(frames, base) }));
+    lightMemoryCache.set(key, request); request.catch(() => { if (lightMemoryCache.get(key) === request) lightMemoryCache.delete(key); });
+    while (lightMemoryCache.size > 4) lightMemoryCache.delete(lightMemoryCache.keys().next().value);
+  }
+  return lightMemoryCache.get(key);
+}
 async function interactionData(url) {
   if (!url) return null;
   if (!interactionCache.has(url)) {
@@ -56,7 +71,8 @@ export async function preloadFrame(region, year, mode) {
   const spec = region.webgl;
   const url = spec?.frames?.[mode]?.find((frame) => Number(frame.year) === Number(year))?.url;
   if (!spec?.static_url || !url) throw new Error('3D frame unavailable');
-  await Promise.all([packet(spec.static_url), packet(url)]);
+  const [base] = await Promise.all([packet(spec.static_url), packet(url)]);
+  if (mode === 'absolute') await readLightMemory(region, year, base);
 }
 function disposeGroup(group) {
   group.traverse((object) => { object.geometry?.dispose(); if (Array.isArray(object.material)) object.material.forEach((m) => m.dispose()); else object.material?.dispose(); });
@@ -252,6 +268,7 @@ export class ReliefViewer {
       this.renderer.setScissor(x, y, pane.width * width, pane.height * height);
       this.dynamic.visible = index === 0; this.selection.visible = index === 0 && !this.surfaceMotion && !this.surfacePendingCommit;
       this.secondary.visible = this.secondarySelection.visible = index === 1;
+      if (this.memoryView) this.memoryView.group.visible = !this.comparing && this.mode === 'absolute' && !this.memoryMoving;
       // Both observations use this exact camera, lighting, and original height
       // scale. Scissoring needs only one WebGL context and one set of controls.
       this.renderer.render(this.scene, this.camera);
@@ -283,6 +300,7 @@ export class ReliefViewer {
       packet(spec.static_url), packet(frameURL), comparing ? packet(secondURL) : null,
       interaction === undefined ? interactionData(region.interaction_url).catch(() => null) : interaction,
     ]);
+    const memory = !comparing && mode === 'absolute' ? await readLightMemory(region, year, base) : null;
     if (this.contextLost) throw new Error('Reload required after WebGL context loss');
     if (generation !== this.generation) return false;
     if (!base.xy || !frame.z || frame.z.length * 2 !== base.xy.length) throw new Error('Geometry dimensions do not match');
@@ -294,6 +312,7 @@ export class ReliefViewer {
     this.surfacePendingCommit = false;
     if (regionChanged || modeChanged || baseChanged) this.buildFixed(base, mode);
     this.buildSurface(this.dynamic, base, frame);
+    this.setLightMemory(memory, frame);
     disposeGroup(this.secondary); if (secondFrame) this.buildSurface(this.secondary, base, secondFrame);
     this.setInteraction(location);
     this.canvas.setAttribute('aria-label', comparing
@@ -317,6 +336,8 @@ export class ReliefViewer {
     // Different masks/triangulations are separate observations, never bridged
     // with invented surfaces across an unobserved area.
     if (!compatibleSurface(this.frame, target, this.base)) return this.crossfadeSurface(target, year, { duration: duration * 700 / 1100 });
+    const targetMemory = mode === 'absolute' ? await readLightMemory(region, year, this.base) : null;
+    if (generation !== this.surfaceGeneration || !this.active || this.contextLost) return false;
     const body = this.dynamic.children.find(item => item.isMesh && !item.isLineSegments2);
     if (!body) return true;
     const incoming = new THREE.Group(); this.buildSurface(incoming, this.base, target);
@@ -351,7 +372,7 @@ export class ReliefViewer {
     };
     trackContours(this.dynamic, nextSampler, false); trackContours(incoming, previousSampler, true);
     // The static change mode keeps its baseline-relative color language.
-    const light = mode === 'absolute' ? this.buildLightMotion(body, target, contourTracks) : null;
+    const light = mode === 'absolute' ? this.buildLightMotion(body, target, contourTracks, targetMemory) : null;
     const oldLabel = this.canvas.getAttribute('aria-label');
     this.canvas.setAttribute('aria-label', `${this.year}년에서 ${year}년으로 시각적 전환 중. 중간 표면은 두 실제 관측 사이의 보간이며 별도 관측이 아닙니다.`);
     const motion = createSurfaceTransition({ duration, start: performance.now(),
@@ -367,7 +388,7 @@ export class ReliefViewer {
         this.dirty = true;
       },
       finish: complete => {
-        light?.dispose();
+        light?.finish(complete);
         for (const track of contourTracks) {
           track.buffer.array.set(track.exact); track.buffer.needsUpdate = true;
           track.colorBuffer.array.set(track.colors); track.colorBuffer.needsUpdate = true;
@@ -391,76 +412,93 @@ export class ReliefViewer {
     this.surfaceMotion = motion; motion.tick(performance.now()); this.markerLayer.hidden = true;
     return motion.promise;
   }
-  buildLightMotion(body, target, contours) {
-    const field = observedLightField(this.frame, target, this.base);
-    if (!field) return null;
-    const envelope = { value: 0 }, layer = new THREE.Group(); this.scene.add(layer);
-    body.geometry.setAttribute('lightDelta', new THREE.BufferAttribute(field.delta, 1));
-    body.material.onBeforeCompile = shader => {
-      shader.uniforms.lightEnvelope = envelope;
-      shader.vertexShader = 'attribute float lightDelta; varying float vLightDelta;\n' + shader.vertexShader;
-      shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLightDelta = lightDelta;');
-      shader.fragmentShader = 'uniform float lightEnvelope; varying float vLightDelta;\n' + shader.fragmentShader;
-      shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        float lightStrength = (1.0 - exp(-abs(vLightDelta) / 0.065)) * lightEnvelope;
-        vec3 lightHue = vLightDelta >= 0.0 ? vec3(1.0, 0.63, 0.19) : vec3(0.12, 0.55, 1.0);
-        totalEmissiveRadiance += lightHue * lightStrength * 0.52;
-      `);
-    };
-    body.material.customProgramCacheKey = () => 'observed-light-motion-v1'; body.material.needsUpdate = true;
-
-    // Short, stationary-in-XY filaments connect the two measured endpoints.
-    // No flying particles, extended heights, or fabricated accumulation.
-    const positions = new Float32Array(field.samples.length * 6), colors = new Float32Array(positions.length);
-    field.samples.forEach((index, sample) => {
-      const p = sample * 6, x = this.base.xy[index * 2], y = this.base.xy[index * 2 + 1];
-      positions.set([x, y, this.frame.z[index], x, y, this.frame.z[index]], p);
-      const hue = field.delta[index] > 0 ? LIGHT_GAIN : LIGHT_LOSS, strength = lightDeltaStrength(field.delta[index]);
-      for (let c = 0; c < 3; c++) colors[p + c] = colors[p + c + 3] = hue[c] * strength;
-    });
-    const threadsGeometry = new THREE.BufferGeometry();
-    threadsGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    threadsGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const threads = new THREE.LineSegments(threadsGeometry, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
-    threads.frustumCulled = false; threads.renderOrder = 3; layer.add(threads);
-
-    // A faint previous outline holds the departing light in place for an
-    // instant. Dark (unchanged) vertices add nothing under additive blending.
-    const ghosts = contours.filter(track => !track.entering).map(track => {
-      const geometry = new LineSegmentsGeometry().setPositions(track.exact), ghostColors = new Float32Array(track.exact.length);
-      for (let i = 0; i < track.delta.length; i++) {
-        const hue = track.delta[i] >= 0 ? LIGHT_GAIN : LIGHT_LOSS, strength = lightDeltaStrength(track.delta[i]);
-        for (let c = 0; c < 3; c++) ghostColors[i * 3 + c] = hue[c] * strength;
+  setLightMemory(record, frame) {
+    if (this.lightMemory?.key === record?.key && this.memoryFrame === frame && this.memoryView) return;
+    if (this.memoryView) { this.scene.remove(this.memoryView.group); this.memoryView.dispose(); }
+    this.lightMemory = record; this.memoryFrame = frame; this.memoryView = null;
+    if (record?.model && this.mode === 'absolute' && !this.comparing) {
+      this.memoryView = this.buildMemoryTraces(frame, frame, record, record);
+      this.memoryView.update(1); this.scene.add(this.memoryView.group);
+    }
+    this.canvas.dataset.lightMemoryLayers = String(record?.model?.layers.length || 0);
+  }
+  buildMemoryTraces(fromFrame, toFrame, fromRecord, toRecord) {
+    const group = new THREE.Group(), tracks = [];
+    const fromLayers = new Map((fromRecord?.model?.layers || []).map(layer => [layer.toIndex, layer]));
+    const toLayers = new Map((toRecord?.model?.layers || []).map(layer => [layer.toIndex, layer]));
+    const ids = [...new Set([...fromLayers.keys(), ...toLayers.keys()])].sort((a, b) => a - b);
+    const history = (fromRecord?.frames.length || 0) >= (toRecord?.frames.length || 0) ? fromRecord?.frames : toRecord?.frames;
+    const before = surfaceSampler(this.base, fromFrame), after = fromFrame === toFrame ? before : surfaceSampler(this.base, toFrame);
+    // A fixed per-layer sample set prevents older etchings from jumping when
+    // a new layer is deposited or an exhausted layer disappears.
+    const budget = 2100;
+    for (const id of ids) {
+      const born = history?.[id]; if (!born?.p?.length) continue;
+      const old = fromLayers.get(id), next = toLayers.get(id);
+      const oldSampler = old ? surfaceSampler(this.base, { ...fromFrame, z: old.thickness }) : null;
+      const nextSampler = next === old && fromFrame === toFrame ? oldSampler : next ? surfaceSampler(this.base, { ...toFrame, z: next.thickness }) : null;
+      const sourceGeometry = lineGeometry(born.p, born.n, 3), source = sourceGeometry.attributes.position.array;
+      const stride = Math.max(1, Math.ceil(source.length / 6 / budget));
+      const positions = [], zFrom = [], zTo = [], amountFrom = [], amountTo = [];
+      for (let i = 0; i < source.length; i += 6 * stride) {
+        const endpoints = [];
+        for (const offset of [0, 3]) {
+          const x = source[i + offset], y = source[i + offset + 1];
+          const z0 = before.height(x, y), z1 = after.height(x, y);
+          if (z0 === null || z1 === null) break;
+          endpoints.push({ x, y, z0, z1, a: Math.max(0, oldSampler?.height(x, y) || 0), b: Math.max(0, nextSampler?.height(x, y) || 0) });
+        }
+        if (endpoints.length !== 2 || endpoints.every(p => Math.max(p.a, p.b) < .0001)) continue;
+        for (const p of endpoints) {
+          // Historical contour XY is etched onto the current surface. The
+          // tiny rendering lift avoids z-fighting; it is not another height.
+          positions.push(p.x, p.y, p.z0 + .012); zFrom.push(p.z0); zTo.push(p.z1);
+          amountFrom.push(p.a); amountTo.push(p.b);
+        }
       }
-      geometry.setColors(ghostColors);
-      const ghost = new LineSegments2(geometry, new LineMaterial({ vertexColors: true, worldUnits: true, linewidth: .025, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
-      ghost.frustumCulled = false; ghost.renderOrder = 3; layer.add(ghost); return ghost;
-    });
+      sourceGeometry.dispose(); if (!positions.length) continue;
+      const geometry = new LineSegmentsGeometry().setPositions(positions).setColors(new Float32Array(positions.length));
+      const material = new LineMaterial({ vertexColors: true, worldUnits: true, linewidth: .014, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+      const line = new LineSegments2(geometry, material); line.renderOrder = 3; line.frustumCulled = false; group.add(line);
+      tracks.push({ position: geometry.getAttribute('instanceStart').data, color: geometry.getAttribute('instanceColorStart').data, zFrom, zTo, amountFrom, amountTo });
+    }
     return {
+      group,
       update: t => {
-        const glow = lightEnvelope(t); envelope.value = glow;
-        threads.material.opacity = glow * .8;
-        field.samples.forEach((index, sample) => { positions[sample * 6 + 5] = this.frame.z[index] + field.delta[index] * t; });
-        threadsGeometry.attributes.position.needsUpdate = true;
-        for (const ghost of ghosts) ghost.material.opacity = glow * (1 - t) * .42;
-        for (const track of contours) {
-          for (let i = 0; i < track.delta.length; i++) {
-            const hue = track.delta[i] >= 0 ? LIGHT_GAIN : LIGHT_LOSS;
-            const amount = lightDeltaStrength(track.delta[i]) * glow * .95;
-            for (let c = 0; c < 3; c++) {
-              const p = i * 3 + c;
-              track.colorBuffer.array[p] = track.colors[p] + (hue[c] - track.colors[p]) * amount;
-            }
+        const cooling = lightEnvelope(t);
+        for (const track of tracks) {
+          for (let i = 0; i < track.amountFrom.length; i++) {
+            const a = track.amountFrom[i], b = track.amountTo[i], retained = a + (b - a) * t;
+            const strength = lightDeltaStrength(retained);
+            const peel = a > b ? cooling * .72 : 0;
+            track.position.array[i * 3 + 2] = track.zFrom[i] + (track.zTo[i] - track.zFrom[i]) * t + .012;
+            for (let c = 0; c < 3; c++) track.color.array[i * 3 + c] = (LIGHT_GAIN[c] + (LIGHT_LOSS[c] - LIGHT_GAIN[c]) * peel) * strength;
           }
-          track.colorBuffer.needsUpdate = true;
+          track.position.needsUpdate = true; track.color.needsUpdate = true;
         }
       },
-      dispose: () => { envelope.value = 0; this.scene.remove(layer); disposeGroup(layer); },
+      dispose: () => disposeGroup(group),
+    };
+  }
+  buildLightMotion(body, target, contours, targetRecord) {
+    const previousRecord = this.lightMemory, previousFrame = this.frame;
+    const view = this.buildMemoryTraces(previousFrame, target, previousRecord, targetRecord);
+    this.memoryMoving = true; if (this.memoryView) this.memoryView.group.visible = false;
+    this.scene.add(view.group);
+    return {
+      update: t => view.update(t),
+      finish: complete => {
+        this.scene.remove(view.group); view.dispose(); this.memoryMoving = false;
+        if (complete) this.setLightMemory(targetRecord, target);
+        else if (this.memoryView) this.memoryView.group.visible = true;
+      },
     };
   }
   crossfadeSurface(target, year, { duration = 700 } = {}) {
     // A changed footprint cannot be morphed. Blend the two exact observed
     // geometries instead of manufacturing triangles between their masks.
+    this.memoryMoving = true;
+    if (this.memoryView) this.memoryView.group.visible = false;
     const incoming = new THREE.Group(); this.buildSurface(incoming, this.base, target); this.scene.add(incoming);
     const tracks = [];
     for (const [group, entering] of [[this.dynamic, false], [incoming, true]]) {
@@ -476,6 +514,8 @@ export class ReliefViewer {
     const motion = createSurfaceTransition({ duration, start: performance.now(),
       apply: t => { for (const track of tracks) track.material.opacity = track.opacity * (track.entering ? t : 1 - t); this.dirty = true; },
       finish: complete => {
+        this.memoryMoving = false;
+        if (complete && this.memoryView) this.setLightMemory(null, target);
         for (const { material, opacity, transparent, depthWrite } of tracks) { Object.assign(material, { opacity, transparent, depthWrite }); material.needsUpdate = true; }
         if (complete) { disposeGroup(this.dynamic); while (incoming.children.length) this.dynamic.add(incoming.children[0]); this.surfacePendingCommit = true; }
         else disposeGroup(incoming);
