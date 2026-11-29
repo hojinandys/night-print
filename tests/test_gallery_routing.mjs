@@ -58,7 +58,7 @@ test('gallery and records boot independent documents instead of sharing hidden a
   assert.match(records, /class="[^"]*records-page[^"]*records-open/);
   assert.match(records, /aria-label="밤의 지문 작품으로"/);
   const ids = [...gallery.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
-  for (const id of ['gallery-canvas', 'gallery-status', 'gallery-region-name', 'gallery-period', 'gallery-records', 'gallery-replay', 'gallery-fold', 'gallery-reset', 'gallery-note']) {
+  for (const id of ['gallery-canvas', 'gallery-status', 'gallery-region-name', 'gallery-period', 'gallery-records', 'gallery-replay', 'gallery-fold', 'gallery-speed', 'gallery-reset', 'gallery-note']) {
     assert.equal(ids.filter(value => value === id).length, 1, `${id} is an unambiguous renderer contract`);
   }
   for (const { id } of regions) assert.match(gallery, new RegExp(`data-gallery-region="${id}"`));

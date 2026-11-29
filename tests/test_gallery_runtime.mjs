@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { createSurfaceSequence, sampleSurfaceMotion } from '../dist/gallery-surface.mjs';
+import { createGalleryPlayback, tickGalleryPlayback, toggleGalleryPlayback } from '../dist/gallery-playback.mjs';
 
 const source = readFileSync(new URL('../dist/gallery.js', import.meta.url), 'utf8');
 function fn(name) {
   const start = source.search(new RegExp(`^(?:async )?function ${name}\\(`, 'm'));
-  assert.ok(start >= 0);
+  assert.ok(start >= 0, `${name} exists`);
   const next = source.slice(start + 1).search(/^(?:async )?function |^\$\('gallery-reset'\)\.addEventListener/m);
   assert.ok(next >= 0);
   return source.slice(start, start + 1 + next);
@@ -17,114 +19,125 @@ function deferred() {
   return { promise, resolve, reject };
 }
 class Node {
-  constructor() { this.handlers = {}; this.dataset = {}; this.attrs = {}; this.disabled = false; this.textContent = ''; }
+  constructor() { this.handlers = {}; this.dataset = {}; this.attrs = {}; this.disabled = false; this.textContent = ''; this.value = '1'; }
   setAttribute(key, value) { this.attrs[key] = value; }
   addEventListener(type, handler) { this.handlers[type] = handler; }
-  click() { return this.handlers.click?.(); }
+  click() { if (!this.disabled) return this.handlers.click?.(); }
+}
+class Vector {
+  constructor(x = 0, y = 0, z = 0) { Object.assign(this, { x, y, z }); }
+  set(x, y, z) { Object.assign(this, { x, y, z }); return this; }
+  copy(v) { return this.set(v.x, v.y, v.z); }
 }
 class Group {
-  constructor() { this.children = []; this.position = { x: 0, y: 0, z: 0 }; this.userData = {}; }
+  constructor() { this.children = []; this.position = new Vector(); this.userData = {}; }
   add(...items) { for (const item of items) { item.parent?.remove(item); this.children.push(item); item.parent = this; } }
   remove(item) { this.children = this.children.filter(child => child !== item); item.parent = null; }
   clear() { for (const item of [...this.children]) this.remove(item); }
   traverse(visit) { visit(this); for (const child of this.children) child.traverse ? child.traverse(visit) : visit(child); }
 }
-const frame = () => ({ positions: new Float32Array([0, 0, 1, 1, 0, 1, 1, 1, 1]), indices: new Uint32Array([0, 1, 2, 2, 1, 0]), edges: new Float32Array([0, 0, 1, 1, 0, 1]) });
-function harness(packetOverride) {
-  const nodes = new Map(), resources = [], errors = [];
+const base = { xy: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), faces: new Uint32Array([0, 1, 2, 3]) };
+const frame = (year = 2015) => ({ z: new Float32Array([1 + (year - 2015) * .2, 2 - (year - 2015) * .3, 1, 1.5]) });
+const ordinaryPacket = async url => url.endsWith('/static') ? base : frame(Number(url.split('/').at(-1)));
+function harness(packetOverride = ordinaryPacket) {
+  const nodes = new Map(), resources = [], errors = [], draws = [];
   const $ = id => { if (!nodes.has(id)) nodes.set(id, new Node()); return nodes.get(id); };
   class Geometry {
-    constructor() { this.attributes = {}; this.disposed = false; this.draw = [0, Infinity]; resources.push(this); }
+    constructor() { this.attributes = {}; this.disposed = false; resources.push(this); }
     setAttribute(key, value) { this.attributes[key] = value; return this; }
     setIndex(value) { this.index = value; return this; }
     computeVertexNormals() {} computeBoundingSphere() {}
-    setDrawRange(start, count) { this.draw = [start, count]; }
     dispose() { this.disposed = true; }
   }
   class Material {
-    constructor(options) { Object.assign(this, options); this.disposed = false; resources.push(this); }
+    constructor(options) { Object.assign(this, { opacity: 1, transparent: false, depthWrite: true }, options); this.disposed = false; resources.push(this); }
     dispose() { this.disposed = true; }
   }
   class Mesh extends Group { constructor(geometry, material) { super(); this.geometry = geometry; this.material = material; } }
-  const manifest = { regions: ['seoul', 'busan', 'jeju'].map(id => ({ id, webgl: { frames: { absolute: [2015, 2016, 2017].map(year => ({ year, url: `${id}/${year}` })) } } })) };
+  const manifest = { regions: ['seoul', 'busan', 'jeju'].map(id => ({ id, webgl: { static_url: `${id}/static`, frames: { absolute: [2015, 2016, 2017].map(year => ({ year, url: `${id}/${year}` })) } } })) };
   const regionButtons = manifest.regions.map(region => { const button = new Node(); button.dataset.galleryRegion = region.id; return button; });
-  const actions = ['gallery-replay', 'gallery-fold', 'gallery-reset'].map($);
+  const actions = ['gallery-replay', 'gallery-fold', 'gallery-reset', 'gallery-speed'].map($);
   const reduced = { matches: false, handlers: {}, addEventListener(name, handler) { this.handlers[name] = handler; } };
-  const renderer = { domElement: new Node(), setAnimationLoop(callback) { this.loop = callback; }, render() {} };
+  const document = new Node(); document.hidden = false;
+  const renderer = { domElement: new Node(), setAnimationLoop(callback) { this.loop = callback; } };
   const context = vm.createContext({
     $, status: $('gallery-status'), manifest, regionButtons, actions, reduced, renderer, canvas: renderer.domElement,
     names: { seoul: '서울', busan: '부산', jeju: '제주' },
-    sculpture: null, layers: [], currentRegion: undefined, generation: 0, folded: false, foldMotion: null, replay: null,
-    contextLost: false, dirty: false, clock: 0, previousTime: null, gapOpen: .82, gapClosed: .085,
-    smooth: t => t * t * (3 - 2 * t), document: { hidden: false },
-    home: null, scene: new Group(), camera: {}, controls: { enableDamping: true, update() {} },
-    resetView() {}, console: { error(...args) { errors.push(args); } },
-    packet: packetOverride || (async () => frame()), buildContourRibbons: value => value.invalid ? null : value,
+    sculpture: null, surface: null, sequence: null, observations: null, player: null, currentRegion: undefined,
+    generation: 0, contextLost: false, dirty: false, previousTime: null, traces: true, speed: 1, lastSample: '', sample: {}, traceBlend: 1,
+    traceUniform: { value: 1 }, vertexData: '', document,
+    home: null, scene: new Group(), controls: { enableDamping: true, update() {} },
+    bloom: { bind() {}, render() { draws.push(true); } },
+    resetView() {}, console: { error(...args) { errors.push(args); } }, packet: packetOverride,
+    createSurfaceSequence, sampleSurfaceMotion, createGalleryPlayback, tickGalleryPlayback, toggleGalleryPlayback,
     THREE: {
-      Group, BufferGeometry: Geometry, BufferAttribute: class { constructor(array, itemSize) { this.array = array; this.itemSize = itemSize; } },
-      Mesh, LineSegments: Mesh, MeshStandardMaterial: Material, LineBasicMaterial: Material,
+      Group, BufferGeometry: Geometry, BufferAttribute: class { constructor(array, itemSize) { this.array = array; this.itemSize = itemSize; } setUsage() { return this; } },
+      Mesh, MeshStandardMaterial: Material, ShaderMaterial: Material,
       Color: class { constructor(...values) { this.values = values; } }, DoubleSide: 2,
-      Vector3: class { constructor(x = 0, y = 0, z = 0) { Object.assign(this, { x, y, z }); } }, Sphere: class {},
+      Vector3: Vector, Sphere: class {},
       Box3: class {
-        constructor() { this.min = { z: 0 }; }
-        setFromObject() { return this; }
-        getCenter(v) { Object.assign(v, { x: 1, y: 1, z: 1 }); return v; }
-        getBoundingSphere() { return { center: { x: 0, y: 0, z: 2 }, radius: 3 }; }
+        constructor() { this.min = new Vector(Infinity, Infinity, Infinity); this.max = new Vector(-Infinity, -Infinity, -Infinity); }
+        expandByPoint(v) { for (const key of ['x','y','z']) { this.min[key] = Math.min(this.min[key], v[key]); this.max[key] = Math.max(this.max[key], v[key]); } return this; }
+        getCenter(v) { return v.set((this.min.x+this.max.x)/2,(this.min.y+this.max.y)/2,(this.min.z+this.max.z)/2); }
+        getBoundingSphere() { return { center: this.getCenter(new Vector()), radius: 3 }; }
       },
-      MathUtils: { lerp: (from, to, amount) => from + (to - from) * amount },
     },
   });
-  vm.runInContext(['dispose', 'geometry', 'applyGap', 'finishReveal', 'loadRegion'].map(fn).join('\n'), context);
+  vm.runInContext(['dispose', 'meshGeometry', 'surfaceMaterial', 'veilMaterial', 'createSurface', 'updateGeometry', 'setSurface', 'clearCrossfade', 'applySample', 'label', 'syncPlayback', 'renderPlayback', 'loadRegion'].map(fn).join('\n'), context);
   const clickStart = source.indexOf("$('gallery-reset').addEventListener");
-  const clickEnd = source.indexOf('regionButtons.forEach(button => button.addEventListener', clickStart);
+  const clickEnd = source.indexOf('regionButtons.forEach(button=>button.addEventListener', clickStart);
+  assert.ok(clickEnd > clickStart);
   vm.runInContext(source.slice(clickStart, clickEnd), context);
   const lostStart = source.indexOf("  canvas.addEventListener('webglcontextlost'");
-  const reducedStart = source.indexOf("  reduced.addEventListener('change'", lostStart);
-  const loopStart = source.indexOf('  renderer.setAnimationLoop(time => {', reducedStart);
-  assert.ok(lostStart >= 0 && reducedStart > lostStart && loopStart > reducedStart);
+  const loopStart = source.indexOf('  renderer.setAnimationLoop(time=>{', lostStart);
+  assert.ok(lostStart >= 0 && loopStart > lostStart);
   vm.runInContext(source.slice(lostStart, loopStart), context);
   const loopEnd = source.indexOf('\n  });\n}', loopStart);
   assert.ok(loopEnd > loopStart);
   vm.runInContext(source.slice(loopStart, loopEnd + '\n  });'.length), context);
-  return { context, $, resources, errors, renderer, reduced, regionButtons, actions };
+  return { context, $, resources, errors, renderer, reduced, regionButtons, actions, draws };
 }
+const positions = h => Array.from(h.context.surface.body.geometry.attributes.position.array);
+function advance(h, from, to, step = 100) { for (let t = from; t <= to; t += step) h.renderer.loop(t); }
 
-test('a late old region cannot replace the newer sculpture, label or records destination', async () => {
+test('a late region result cannot replace the newer surface, active observation or record link', async () => {
   const old = deferred(), current = deferred();
-  const h = harness(url => url.startsWith('seoul/') ? old.promise : current.promise);
+  const h = harness(async url => { await (url.startsWith('seoul/') ? old.promise : current.promise); return ordinaryPacket(url); });
   const first = h.context.loadRegion('seoul'), next = h.context.loadRegion('busan');
-  current.resolve(frame()); await next;
-  const sculpture = h.context.sculpture, count = h.resources.length;
+  current.resolve(); await next;
+  const sculpture = h.context.sculpture, count = h.resources.length, player = h.context.player;
   assert.equal(h.context.currentRegion, 'busan');
   assert.equal(h.$('gallery-records').href, './records.html?region=busan');
-  old.resolve(frame()); await first;
+  old.resolve(); await first;
   assert.equal(h.context.sculpture, sculpture);
+  assert.equal(h.context.player, player);
   assert.equal(h.context.currentRegion, 'busan');
-  assert.equal(h.resources.length, count, 'A stale request cannot allocate a second sculpture');
+  assert.equal(h.resources.length, count, 'A stale packet result cannot allocate a second GPU surface');
   assert.equal(h.context.scene.children.length, 1);
 });
 
-test('a partly built invalid region is disposed while the previous sculpture remains usable', async () => {
-  const h = harness(async url => url === 'busan/2016' ? { invalid: true } : frame());
+test('invalid new observations retain the existing surface, playback and usable controls', async () => {
+  const h = harness(async url => url === 'busan/2016' ? { z: new Float32Array([NaN]) } : ordinaryPacket(url));
   await h.context.loadRegion('seoul');
-  const original = h.context.sculpture, oldResources = [...h.resources], count = h.resources.length;
+  advance(h, 0, 2000);
+  const original = h.context.sculpture, player = h.context.player, previous = positions(h), count = h.resources.length;
   await h.context.loadRegion('busan');
   assert.equal(h.context.sculpture, original);
+  assert.equal(h.context.player, player);
+  assert.deepEqual(positions(h), previous);
   assert.equal(h.context.currentRegion, 'seoul');
-  assert.ok(oldResources.every(resource => !resource.disposed));
-  assert.ok(h.resources.length > count, 'Exercise failure after the first candidate layer was allocated');
-  assert.ok(h.resources.slice(count).every(resource => resource.disposed), 'Candidate GPU resources must not leak on a later invalid layer');
-  assert.equal(h.context.scene.children.length, 1);
+  assert.equal(h.resources.length, count, 'Validate all observations before creating a replacement surface');
+  assert.ok(h.resources.every(resource => !resource.disposed));
   assert.ok(h.actions.every(button => !button.disabled));
   assert.match(h.$('gallery-status').textContent, /불러오지 못했습니다/);
 });
 
-test('context loss cancels an outstanding region load and cannot re-enable dead rendering controls', async () => {
-  const pending = deferred(), h = harness(() => pending.promise);
+test('context loss invalidates an outstanding load and cannot re-enable dead rendering controls', async () => {
+  const pending = deferred(), h = harness(async url => { await pending.promise; return ordinaryPacket(url); });
   const loading = h.context.loadRegion('seoul');
   let prevented = false;
   h.renderer.domElement.handlers.webglcontextlost({ preventDefault() { prevented = true; } });
-  pending.resolve(frame()); await loading;
+  pending.resolve(); await loading;
   assert.equal(prevented, true);
   assert.equal(h.context.sculpture, null);
   assert.equal(h.resources.length, 0);
@@ -133,44 +146,60 @@ test('context loss cancels an outstanding region load and cannot re-enable dead 
   const generation = h.context.generation;
   await h.context.loadRegion('busan');
   assert.equal(h.context.generation, generation);
-  assert.equal(h.context.sculpture, null);
 });
 
-test('pause preserves the partial inscription and resume continues from the same playback time', async () => {
+test('pause and speed selection retain the exact partial surface until playback resumes', async () => {
   const h = harness(); await h.context.loadRegion('seoul');
-  h.$('gallery-replay').click(); h.renderer.loop(0);
-  h.context.clock = 1300; h.renderer.loop(100);
+  advance(h, 0, 3400);
   h.$('gallery-replay').click();
-  const elapsed = h.context.replay.elapsed;
-  const draws = h.context.layers.map(layer => [...layer.mesh.geometry.draw]);
-  h.renderer.loop(200); h.renderer.loop(300);
-  assert.deepEqual(h.context.layers.map(layer => [...layer.mesh.geometry.draw]), draws);
-  assert.equal(h.context.replay.playing, false);
+  const paused = positions(h), elapsed = h.context.player.elapsed;
+  h.$('gallery-speed').value = '.5'; h.$('gallery-speed').handlers.change();
+  advance(h, 3500, 4500);
+  assert.deepEqual(positions(h), paused);
+  assert.equal(h.context.player.elapsed, elapsed);
+  assert.equal(h.context.player.playing, false);
   h.$('gallery-replay').click();
-  assert.equal(h.context.clock - h.context.replay.start, elapsed);
-  h.renderer.loop(400);
-  assert.equal(h.context.clock - h.context.replay.start, elapsed + 100);
-  assert.equal(h.context.replay.playing, true);
+  h.renderer.loop(20000);
+  assert.deepEqual(positions(h), paused, 'Resume starts from the paused instant despite elapsed wall time');
+  h.renderer.loop(20100);
+  assert.equal(h.context.player.elapsed, elapsed + 50);
+  assert.notDeepEqual(positions(h), paused);
 });
 
-test('folding changes rigid layer placement only and reduced motion completes reveal without hiding observations', async () => {
-  const data = frame(), original = JSON.stringify({ positions: [...data.positions], indices: [...data.indices], edges: [...data.edges] });
-  const h = harness(async () => data); await h.context.loadRegion('seoul');
-  const layers = [...h.context.layers], center = h.context.sculpture.position.z + (layers.length - 1) * h.context.gapOpen / 2;
-  h.context.applyGap(h.context.gapClosed);
-  assert.equal(h.context.sculpture.position.z + (layers.length - 1) * h.context.gapClosed / 2, center);
-  assert.equal(JSON.stringify({ positions: [...data.positions], indices: [...data.indices], edges: [...data.edges] }), original);
-  h.$('gallery-replay').click(); h.renderer.loop(0);
-  h.context.foldMotion = { from: h.context.gapOpen, to: h.context.gapClosed, start: 0 };
+test('a hidden tab does not consume observation time or jump when it becomes visible', async () => {
+  const h = harness(); await h.context.loadRegion('seoul'); advance(h, 0, 2200);
+  const previous = positions(h), elapsed = h.context.player.elapsed;
+  h.context.document.hidden = true; h.context.document.handlers.visibilitychange();
+  assert.equal(h.context.player.elapsed, elapsed);
+  assert.deepEqual(positions(h), previous);
+  // Browsers can suspend animation callbacks entirely while a tab is hidden.
+  h.context.document.hidden = false; h.context.document.handlers.visibilitychange(); h.renderer.loop(60000);
+  assert.equal(h.context.player.elapsed, elapsed);
+  h.renderer.loop(60100);
+  assert.equal(h.context.player.elapsed, elapsed + 100);
+});
+
+test('reduced motion settles on an exact observation and advances only on explicit clicks', async () => {
+  const h = harness(); await h.context.loadRegion('seoul'); advance(h, 0, 3000);
+  assert.equal(h.context.player.phase, 'transition');
   h.reduced.matches = true; h.reduced.handlers.change();
-  assert.equal(h.context.replay, null);
-  assert.equal(h.context.foldMotion, null);
-  for (const layer of layers) {
-    assert.equal(layer.mesh.geometry.draw[1], layer.indexCount);
-    assert.equal(layer.edge.geometry.draw[1], layer.edgeCount);
-  }
+  assert.equal(h.context.player.playing, false);
+  assert.equal(h.$('gallery-replay').textContent, '다음 관측');
+  assert.deepEqual(positions(h), Array.from(h.context.sequence.snapshots[0].positions));
   h.$('gallery-replay').click();
-  assert.equal(h.context.replay, null, 'Reduced motion must not start a hidden animation');
+  assert.equal(h.context.player.index, 1);
+  const exact = Array.from(h.context.sequence.snapshots[1].positions);
+  assert.deepEqual(positions(h), exact);
+  advance(h, 3100, 3500);
+  h.$('gallery-fold').click(); h.renderer.loop(3600);
+  assert.deepEqual(positions(h), exact, 'Hiding a trace never changes the observed surface');
+  assert.equal(h.context.traceUniform.value, 0);
+  assert.equal(h.$('gallery-fold').attrs['aria-pressed'], 'false');
+  h.$('gallery-fold').click(); h.renderer.loop(3700);
+  assert.equal(h.context.traceUniform.value, 1);
+  assert.equal(h.context.player.index, 1);
   assert.match(h.$('gallery-status').textContent, /동작 줄이기/);
-  assert.equal(JSON.stringify({ positions: [...data.positions], indices: [...data.indices], edges: [...data.edges] }), original);
+  h.$('gallery-replay').click();
+  assert.equal(h.context.player.index, 2);
+  assert.equal(h.$('gallery-replay').textContent, '처음 관측');
 });

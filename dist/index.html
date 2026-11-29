@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#080b10">
-  <meta name="description" content="서울·부산·제주의 여러 해 야간광이 금속의 층과 빛의 선으로 겹쳐지는 데이터 아트, 밤의 지문.">
+  <meta name="description" content="서울·부산·제주의 실제 야간광이 차오르는 표면과 걷히는 빛의 흔적으로 이어지는 데이터 아트, 밤의 지문.">
   <title>밤의 지문 — 겹쳐진 밤</title>
-  <link rel="stylesheet" href="./gallery.css?v=0c118d0002a9">
+  <link rel="stylesheet" href="./gallery.css?v=c2f7bdd87ec3">
   <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
-  <script type="module" src="./gallery.js?v=d54027b3a25b"></script>
+  <script type="module" src="./gallery.js?v=c0d280c26710"></script>
 </head>
 <body class="gallery-page">
   <a class="skip-link" href="#gallery-controls">감상 조작으로 이동</a>
@@ -20,9 +20,9 @@
         <details class="gallery-about">
           <summary>작품에 관하여</summary>
           <div class="gallery-about-body">
-            <p>각 층은 서로 다른 관측의 밤입니다. 같은 위치에 남은 빛의 모양을 시간순으로 겹쳐 봅니다.</p>
-            <p>공개 야간광에서 추출한 실제 등고선을 같은 수치 규칙으로 사용합니다. 선의 간격은 표시 높이 0.22이며, 한 줄이 한 해를 뜻하지 않습니다.</p>
-            <p>층 사이의 간격은 시간을 배치하기 위한 연출입니다. 원래 지형의 높이나 여러 해의 빛을 합한 값이 아닙니다. 빛이 줄어도 과거 층을 지우지 않습니다. 다음 층에서 같은 밝기에 이르는 영역이 달라집니다.</p>
+            <p>같은 자리의 빛을 여러 해에 걸쳐 바라봅니다. 밝아지는 곳은 표면이 차오르고, 어두워지는 곳은 남아 있던 빛의 막이 걷힙니다.</p>
+            <p>실제 관측값을 같은 높이 규칙으로 옮겼습니다. 따뜻한 빛은 늘어나는 부분을, 차가운 빛은 줄어드는 부분을 따라갑니다. 이전에 늘어난 빛 중 남아 있는 구간은 옅은 흔적으로 이어집니다.</p>
+            <p>표면의 높이는 땅이나 건물의 높이가 아닙니다. 흔적도 여러 해의 빛을 더한 값이 아닙니다. 관측 사이의 움직임은 두 시점을 잇는 표현이며, 그 사이에 실제로 벌어진 순서를 뜻하지 않습니다.</p>
             <p>정확한 관측값·지도·출처와 해석의 범위는 기록에서 확인할 수 있습니다.</p>
             <a href="./records.html">관측 기록 읽기 ↗</a>
           </div>
@@ -30,7 +30,7 @@
         <a id="gallery-records" href="./records.html?region=seoul">기록 ↗</a>
       </nav>
     </header>
-    <p id="gallery-status" class="gallery-status" role="status" aria-live="polite">밤의 층을 불러오고 있습니다.</p>
+    <p id="gallery-status" class="gallery-status" role="status" aria-live="polite">빛의 표면을 불러오고 있습니다.</p>
     <p id="gallery-note" class="gallery-note">어떤 밤은 채워지고, 어떤 밤은 비워진다.</p>
     <noscript><p class="gallery-no-script">입체 작품을 보려면 JavaScript가 필요합니다. <a href="./records.html">관측 기록으로 이동</a></p></noscript>
   </main>
@@ -42,8 +42,13 @@
     </div>
     <p class="gallery-observation"><span id="gallery-region-name">서울</span><span id="gallery-period">2015–2023</span></p>
     <div class="gallery-actions" role="group" aria-label="작품 조작">
-      <button id="gallery-replay" type="button">다시 새기기</button>
-      <button id="gallery-fold" type="button" aria-pressed="false">시간 모으기</button>
+      <button id="gallery-replay" type="button">시간 흐르기</button>
+      <button id="gallery-fold" type="button" aria-pressed="true">흔적 덜어내기</button>
+      <select id="gallery-speed" class="gallery-speed" aria-label="시간 흐름 속도">
+        <option value="0.5">0.5배</option>
+        <option value="1" selected>1배</option>
+        <option value="2">2배</option>
+      </select>
       <button id="gallery-reset" type="button">처음 시점</button>
     </div>
   </footer>
