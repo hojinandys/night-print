@@ -60,15 +60,25 @@ export function createSurfaceSequence(base, frames) {
     const memory = buildLightMemory(cleaned, base); if (!memory) return null;
     snapshots.push({ ...snapshot, index: i, retained: memory.total, floor: memory.floor, layers: memory.layers, resetAt: memory.resetAt });
   }
-  const motions = [];
+  // The common observed range affects the order of presentation only. Heights
+  // and change magnitudes keep the packet's original scale in every frame.
+  let minHeight = Infinity, maxHeight = -Infinity;
+  for (const snapshot of snapshots) for (let i = 0; i < count; i++) if (snapshot.observed[i]) {
+    minHeight = Math.min(minHeight, snapshot.z[i]); maxHeight = Math.max(maxHeight, snapshot.z[i]);
+  }
+  const heightSpan = maxHeight - minHeight, motions = [];
   for (let i = 1; i < snapshots.length; i++) {
     const from = snapshots[i - 1], to = snapshots[i];
     const compatible = compatibleSurface(cleaned[i - 1], cleaned[i], base);
-    const delta = new Float32Array(count), gain = new Float32Array(count), loss = new Float32Array(count);
+    const delta = new Float32Array(count), gain = new Float32Array(count), loss = new Float32Array(count), delay = new Float32Array(count);
     if (compatible) for (let j = 0; j < count; j++) if (from.observed[j] && to.observed[j]) {
       delta[j] = to.z[j] - from.z[j]; gain[j] = Math.max(0, delta[j]); loss[j] = Math.max(0, -delta[j]);
+      const level = heightSpan > 0 ? clamp((from.z[j] - minHeight) / heightSpan) : 0;
+      // A spatially coherent filling/withdrawing sequence, not a claim about
+      // the order in which events occurred between the two observations.
+      delay[j] = gain[j] > 0 ? .22 * level : loss[j] > 0 ? .22 * (1 - level) : 0;
     }
-    motions.push({ from, to, compatible, delta, gain, loss, count, observed: from.observed, indices: from.indices });
+    motions.push({ from, to, compatible, delta, gain, loss, delay, count, observed: from.observed, indices: from.indices });
   }
   return { count, snapshots, motions };
 }
@@ -79,14 +89,15 @@ function buffer(out, key, size) {
 }
 
 /**
- * Supply raw progress in [0,1]. Quintic easing is applied here exactly once.
+ * Supply raw progress in [0,1]. Every point moves monotonically between its
+ * measured endpoints. Lower gains begin first; higher losses withdraw first.
  * Reuse `out` to avoid per-frame allocations. `gain` / `loss` are fixed endpoint
  * changes; `deposited` / `withdrawn` are their displayed portions at this t.
  * Retained material is peeled from its upper surface, not faded by wall time.
- * The delayed retreat shell is an explicitly artistic trace between the old
- * and current surfaces, confined to losses; its gap/opacity vanish at t=0,1.
- * Activity is a broad, smoothly settled emphasis for gain/loss lighting only;
- * it cannot change the observed geometry or accumulate additional history.
+ * `materialHeight` is a lagging engraving coordinate on this SAME surface,
+ * never a second mesh height. It rejoins the exact observation at local t=1.
+ * `riseFront` / `retreatFront` carry change magnitude during local movement.
+ * Deprecated retreatZ/Gap/Opacity remain bounded compatibility outputs only.
  */
 export function sampleSurfaceMotion(motion, progress, out = {}) {
   if (!motion?.from || !motion?.to || !Number.isFinite(progress)) return null;
@@ -100,6 +111,7 @@ export function sampleSurfaceMotion(motion, progress, out = {}) {
     // draw an invented interpolation after switching to incompatible coverage.
     out.positions = null; out.z = null; out.retained = null; out.retreatZ = null;
     out.retreatGap = null; out.retreatOpacity = null; out.deposited = null; out.withdrawn = null;
+    out.materialHeight = null; out.localProgress = null; out.riseFront = null; out.retreatFront = null;
     out.observed = null; out.indices = null;
     return out;
   }
@@ -110,20 +122,30 @@ export function sampleSurfaceMotion(motion, progress, out = {}) {
   const retained = buffer(out, 'retained', count), retreatZ = buffer(out, 'retreatZ', count);
   const retreatGap = buffer(out, 'retreatGap', count), retreatOpacity = buffer(out, 'retreatOpacity', count);
   const deposited = buffer(out, 'deposited', count), withdrawn = buffer(out, 'withdrawn', count);
-  const delayed = ease(clamp((t - .30) / .70));
+  const materialHeight = buffer(out, 'materialHeight', count), localProgress = buffer(out, 'localProgress', count);
+  const riseFront = buffer(out, 'riseFront', count), retreatFront = buffer(out, 'retreatFront', count);
   for (let i = 0; i < count; i++) {
     positions[i * 3] = from.positions[i * 3]; positions[i * 3 + 1] = from.positions[i * 3 + 1];
     if (!from.observed[i]) {
       positions[i * 3 + 2] = z[i] = retained[i] = retreatZ[i] = retreatGap[i] = retreatOpacity[i] = deposited[i] = withdrawn[i] = 0;
+      materialHeight[i] = localProgress[i] = riseFront[i] = retreatFront[i] = 0;
       continue;
     }
-    // Assign exact source/destination Float32 heights at the endpoints.
-    const height = t === 0 ? from.z[i] : t === 1 ? to.z[i] : from.z[i] + (to.z[i] - from.z[i]) * e;
+    const q = clamp((t - motion.delay[i]) / .64), localEase = ease(q);
+    const materialEase = ease(clamp((q - .18) / .82));
+    const front = 16 * q * q * (1 - q) * (1 - q);
+    localProgress[i] = q;
+    riseFront[i] = motion.gain[i] * front; retreatFront[i] = motion.loss[i] * front;
+    // Assign exact Float32 endpoints, including the resting intervals before
+    // and after each local movement. No added height, pulse or overshoot.
+    const height = q === 0 ? from.z[i] : q === 1 ? to.z[i] : from.z[i] + (to.z[i] - from.z[i]) * localEase;
     positions[i * 3 + 2] = z[i] = height;
-    retained[i] = t === 0 ? from.retained[i] : t === 1 ? to.retained[i] : Math.max(0, height - Math.min(from.floor[i], height));
-    deposited[i] = motion.gain[i] * e; withdrawn[i] = motion.loss[i] * e;
+    materialHeight[i] = q === 0 ? from.z[i] : q === 1 ? to.z[i] : from.z[i] + (to.z[i] - from.z[i]) * materialEase;
+    retained[i] = q === 0 ? from.retained[i] : q === 1 ? to.retained[i] : Math.max(0, z[i] - Math.min(from.floor[i], z[i]));
+    deposited[i] = motion.gain[i] * localEase; withdrawn[i] = motion.loss[i] * localEase;
+    const delayed = ease(clamp((q - .30) / .70));
     const shell = motion.loss[i] > 0 ? from.z[i] + (to.z[i] - from.z[i]) * delayed : height;
-    retreatZ[i] = t === 0 || t === 1 ? height : Math.max(height, Math.min(from.z[i], shell));
+    retreatZ[i] = q === 0 || q === 1 ? height : Math.max(height, Math.min(from.z[i], shell));
     retreatGap[i] = Math.max(0, retreatZ[i] - z[i]);
     // Same fixed response for every city/year; no per-frame normalization.
     retreatOpacity[i] = 1 - Math.exp(-retreatGap[i] / .065);

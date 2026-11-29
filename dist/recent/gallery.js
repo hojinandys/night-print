@@ -2,8 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
 import { packet, charcoalGround } from './viewer3d.js?v=258a8cfa4d64';
-import { createSurfaceSequence, sampleSurfaceMotion } from './gallery-surface.mjs?v=17892c11f740';
-import { sampleLightSkin } from './gallery-light-skin.mjs?v=09f90f9652b5';
+import { createSurfaceSequence, sampleSurfaceMotion } from './gallery-surface.mjs?v=379f1fcb43df';
 import { createGalleryPlayback, tickGalleryPlayback, toggleGalleryPlayback } from './gallery-playback.mjs?v=58d27be5ecf2';
 
 // The artwork moves the original observed surface. History is surviving
@@ -16,7 +15,7 @@ const actions = [$('gallery-replay'), $('gallery-fold'), $('gallery-reset'), $('
 const names = { seoul: '서울', busan: '부산', jeju: '제주' };
 let manifest, currentRegion, generation = 0, sculpture, surface, sequence, observations, player;
 let renderer, scene, camera, controls, home, bloom, previousTime = null, dirty = true, contextLost = false;
-let traces = true, speed = 1, lastSample = '', sample = {}, skinSample = {}, traceBlend = 1;
+let traces = true, speed = 1, lastSample = '', sample = {}, traceBlend = 1;
 const traceUniform = { value: 1 };
 actions.forEach(button => { button.disabled = true; });
 
@@ -30,10 +29,23 @@ function meshGeometry(snapshot) {
   geometry.setAttribute('position', new THREE.BufferAttribute(snapshot.positions.slice(), 3).setUsage(THREE.DynamicDrawUsage));
   geometry.setIndex(new THREE.BufferAttribute(snapshot.indices, 1));
   geometry.setAttribute('lightField', new THREE.BufferAttribute(new Float32Array(snapshot.z.length * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute('materialHeight', new THREE.BufferAttribute(snapshot.z.slice(), 1).setUsage(THREE.DynamicDrawUsage));
   geometry.computeVertexNormals(); geometry.computeBoundingSphere();
   return geometry;
 }
-const vertexData = `varying vec3 vLight; varying vec3 vRelief; attribute vec3 lightField;`;
+const vertexData = `varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; attribute vec3 lightField; attribute float materialHeight;`;
+const attachedTraceShader = `
+  float traceHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+  float traceNoise(vec2 p){
+    vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+    return mix(mix(traceHash(i),traceHash(i+vec2(1.,0.)),f.x),mix(traceHash(i+vec2(0.,1.)),traceHash(i+vec2(1.,1.)),f.x),f.y);
+  }
+  float tracePattern(vec2 p){return .75*traceNoise(p*3.2)+.25*traceNoise(p*9.7);}
+  float survivingCoat(float retained,vec2 p){
+    float coverage=1.-exp(-max(0.,retained)/.12);
+    return coverage*smoothstep(tracePattern(p)-.06,tracePattern(p)+.06,coverage);
+  }
+`;
 // All luminous responses use one fixed display-height scale across cities and
 // years. Fine engraving and grain are material, never additional observations.
 function surfaceMaterial() {
@@ -41,15 +53,17 @@ function surfaceMaterial() {
   material.onBeforeCompile = shader => {
     shader.uniforms.uTrace = traceUniform;
     shader.vertexShader = vertexData + '\n' + shader.vertexShader;
-    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLight = lightField; vRelief = position;');
-    shader.fragmentShader = `varying vec3 vLight; varying vec3 vRelief; uniform float uTrace;\n` + shader.fragmentShader;
+    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLight = lightField; vRelief = position; vMaterialHeight = materialHeight;');
+    shader.fragmentShader = `varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; uniform float uTrace;\n${attachedTraceShader}\n` + shader.fragmentShader;
     shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
-      float memory = (1.0 - exp(-max(0.0,vLight.x) / .20)) * uTrace;
+      float memory = survivingCoat(vLight.x,vRelief.xy) * uTrace;
       float rise = (1.0 - exp(-max(0.0,vLight.y) / .035)) * uTrace * .20;
-      float retreat = (1.0 - exp(-max(0.0,vLight.z) / .035)) * uTrace * .16;
+      float coverage=1.-exp(-max(0.,vLight.x)/.12);
+      float edge=exp(-abs(tracePattern(vRelief.xy)-coverage)/.075);
+      float retreat = (1.0 - exp(-max(0.0,vLight.z) / .035)) * uTrace * (.04 + edge*.18);
       float grain = fract(sin(dot(vRelief.xy, vec2(127.1,311.7))) * 43758.5453);
-      float linePhase = vRelief.z / .055;
+      float linePhase = vMaterialHeight / .055;
       float lineDistance = abs(fract(linePhase + .5) - .5);
       float engraving = 1.0 - smoothstep(.045, .045 + max(fwidth(linePhase)*.65,.025), lineDistance);
       diffuseColor.rgb *= .86 + grain * .19;
@@ -59,66 +73,15 @@ function surfaceMaterial() {
     `);
     shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
       #include <emissivemap_fragment>
-      totalEmissiveRadiance += vec3(.8,.29,.035) * memory * .045;
+      totalEmissiveRadiance += vec3(.8,.29,.035) * memory * .06;
       totalEmissiveRadiance += vec3(1.8,.73,.11) * rise * .11;
       totalEmissiveRadiance += vec3(.055,.13,.18) * retreat * .12;
       vec3 engravedLight = mix(vec3(.80,.45,.13), vec3(.10,.46,.76), retreat*.92);
       totalEmissiveRadiance += engraving * engravedLight * (.52 + memory*.42 + rise*1.70);
     `);
   };
-  material.customProgramCacheKey = () => 'night-print-luminous-surface-4';
+  material.customProgramCacheKey = () => 'night-print-attached-surface-1';
   return material;
-}
-// These moving skins are optical motion emphasis, not measured heights.
-// They share the relief's fine material but move independently of its data.
-function lightSkinMaterial(kind) {
-  const growing = kind === 'gain';
-  const material = new THREE.MeshStandardMaterial({color:new THREE.Color(.018,.014,.009),metalness:.68,roughness:.34,envMapIntensity:.075,side:THREE.DoubleSide,transparent:true,depthWrite:false});
-  material.onBeforeCompile = shader => {
-    shader.uniforms.uTrace = traceUniform;
-    shader.vertexShader = vertexData + '\n' + shader.vertexShader;
-    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvLight=lightField;vRelief=position;');
-    shader.fragmentShader = 'varying vec3 vLight; varying vec3 vRelief; uniform float uTrace;\n' + shader.fragmentShader;
-    shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
-      #include <color_fragment>
-      float presence = vLight.y * uTrace;
-      if(presence < .002) discard;
-      diffuseColor.a *= presence * ${growing ? '.94' : '.82'};
-      float phase=vRelief.z/.055;
-      float distanceToLine=abs(fract(phase+.5)-.5);
-      float engraving=1.-smoothstep(.045,.045+max(fwidth(phase)*.65,.025),distanceToLine);
-      float grain=fract(sin(dot(vRelief.xy,vec2(127.1,311.7)))*43758.5453);
-      diffuseColor.rgb *= .86+grain*.19;
-      diffuseColor.rgb += ${growing ? 'vec3(.08,.038,.009)' : 'vec3(.012,.035,.049)'} * (.28+engraving*.16);
-    `);
-    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
-      #include <emissivemap_fragment>
-      totalEmissiveRadiance += ${growing ? 'vec3(1.,.49,.13)' : 'vec3(.14,.40,.60)'} * (.09 + engraving*.20) * (.45+vLight.x*.55);
-    `);
-  };
-  material.customProgramCacheKey = () => `night-print-geometric-light-${kind}-3`;
-  return material;
-}
-function createCurtain(snapshot) {
-  // Only the actual observed footprint's boundary receives connecting sides.
-  // No face is introduced across a data hole or an interior observation cell.
-  const edges = new Map();
-  for(let i=0;i<snapshot.indices.length;i+=3) {
-    const triangle=[snapshot.indices[i],snapshot.indices[i+1],snapshot.indices[i+2]];
-    for(let j=0;j<3;j++) {
-      const a=triangle[j],b=triangle[(j+1)%3],key=a<b?`${a}/${b}`:`${b}/${a}`;
-      if(edges.has(key)) edges.get(key).count++;
-      else edges.set(key,{a,b,count:1});
-    }
-  }
-  const rim=[...edges.values()].filter(edge=>edge.count===1), mapping=[];
-  for(const {a,b} of rim) mapping.push([a,0],[b,0],[b,1],[a,0],[b,1],[a,1]);
-  const geometry=new THREE.BufferGeometry();
-  geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(mapping.length*3),3).setUsage(THREE.DynamicDrawUsage));
-  geometry.setAttribute('lightField',new THREE.BufferAttribute(new Float32Array(mapping.length*3),3).setUsage(THREE.DynamicDrawUsage));
-  const mesh=new THREE.Mesh(geometry,lightSkinMaterial('gain'));
-  mesh.visible=false;mesh.frustumCulled=false;mesh.renderOrder=2;
-  return {mesh,mapping,indices:snapshot.indices};
 }
 function createSurface(snapshot, base) {
   const group = new THREE.Group(), geometry = meshGeometry(snapshot), material = surfaceMaterial();
@@ -134,25 +97,19 @@ function createSurface(snapshot, base) {
     const plinth = new THREE.Mesh(foundation,new THREE.MeshStandardMaterial({color:new THREE.Color(.012,.017,.025),metalness:.62,roughness:.37,envMapIntensity:.05,flatShading:true,side:THREE.DoubleSide}));
     plinth.castShadow=true;plinth.receiveShadow=true;plinth.scale.z=2.4;group.add(plinth);
   }
-  const skins = ['gain','loss'].map(kind => {
-    const mesh=new THREE.Mesh(meshGeometry(snapshot),lightSkinMaterial(kind));
-    mesh.visible=false;mesh.frustumCulled=false;mesh.renderOrder=kind==='gain'?3:4;group.add(mesh);
-    return {mesh,kind};
-  });
-  const curtain=createCurtain(snapshot);group.add(curtain.mesh);
-  return { group, body, skins, curtain, snapshot, index: snapshot.indices, crossfade: null };
+  return { group, body, snapshot, index: snapshot.indices, crossfade: null };
 }
-function updateGeometry(geometry, values, field, normals = true) {
+function updateGeometry(geometry, values, field, materialHeight, normals = true) {
   geometry.attributes.position.array.set(values); geometry.attributes.position.needsUpdate = true;
   geometry.attributes.lightField.array.set(field); geometry.attributes.lightField.needsUpdate = true;
+  geometry.attributes.materialHeight.array.set(materialHeight); geometry.attributes.materialHeight.needsUpdate = true;
   if (normals) geometry.computeVertexNormals();
 }
 function setSurface(snapshot) {
   const field = surface.body.geometry.attributes.lightField.array;
   for (let i = 0; i < snapshot.z.length; i++) { field[i*3] = snapshot.retained[i]; field[i*3+1] = 0; field[i*3+2] = 0; }
   if (surface.index !== snapshot.indices) { surface.body.geometry.setIndex(new THREE.BufferAttribute(snapshot.indices, 1)); surface.index = snapshot.indices; }
-  updateGeometry(surface.body.geometry, snapshot.positions, field);
-  surface.skins.forEach(({mesh}) => { mesh.visible = false; }); surface.curtain.mesh.visible=false;
+  updateGeometry(surface.body.geometry, snapshot.positions, field, snapshot.z);
   clearCrossfade(); surface.body.material.opacity = 1; surface.body.material.transparent = false; surface.body.material.depthWrite = true;
   surface.snapshot = snapshot; dirty = true;
 }
@@ -165,7 +122,6 @@ function applySample(value) {
     if (!surface.crossfade) {
       setSurface(value.from);
       const candidate = createSurface(value.to);
-      candidate.skins.forEach(({mesh}) => { mesh.visible = false; }); candidate.curtain.mesh.visible=false;
       surface.crossfade = candidate.group; surface.crossfade.userData.body = candidate.body;
       surface.group.add(candidate.group);
     }
@@ -177,36 +133,12 @@ function applySample(value) {
   const field = surface.body.geometry.attributes.lightField.array;
   for (let i = 0; i < value.z.length; i++) {
     field[i*3] = value.retained[i];
-    // Sustained, sign-specific accents follow the actual local change. They
-    // settle into the unchanged material, independently of the delayed skin.
-    field[i*3+1] = value.gain[i] * value.activity;
-    field[i*3+2] = value.loss[i] * value.activity;
+    // The light front and surviving coat remain on this one observed mesh.
+    field[i*3+1] = value.riseFront[i];
+    field[i*3+2] = value.retreatFront[i];
   }
   if (surface.index !== value.indices) { surface.body.geometry.setIndex(new THREE.BufferAttribute(value.indices,1)); surface.index = value.indices; }
-  updateGeometry(surface.body.geometry, value.positions, field);
-  skinSample=sampleLightSkin(sequence.motions[player.index],value.progress,value,skinSample);
-  for(const {mesh,kind} of surface.skins) {
-    if(skinSample.mode!=='skin'){mesh.visible=false;continue;}
-    updateGeometry(mesh.geometry,skinSample[`${kind}Positions`],skinSample[`${kind}Field`]);
-    if(mesh.geometry.index.array!==value.indices)mesh.geometry.setIndex(new THREE.BufferAttribute(value.indices,1));
-    mesh.visible=value.progress>0&&value.progress<1;
-  }
-  if(surface.curtain.indices!==value.indices){
-    surface.group.remove(surface.curtain.mesh);dispose(surface.curtain.mesh);
-    surface.curtain=createCurtain({indices:value.indices});surface.group.add(surface.curtain.mesh);
-  }
-  const curtain=surface.curtain;
-  curtain.mesh.visible=skinSample.mode==='skin'&&value.progress>0&&value.progress<1;
-  if(curtain.mesh.visible){
-    const p=curtain.mesh.geometry.attributes.position.array,f=curtain.mesh.geometry.attributes.lightField.array;
-    for(let n=0;n<curtain.mapping.length;n++){
-      const [i,top]=curtain.mapping[n],source=top?skinSample.gainPositions:value.positions;
-      for(let c=0;c<3;c++){p[n*3+c]=source[i*3+c];f[n*3+c]=skinSample.gainField[i*3+c];}
-      if(!top)f[n*3+1]*=.22;
-    }
-    curtain.mesh.geometry.attributes.position.needsUpdate=true;curtain.mesh.geometry.attributes.lightField.needsUpdate=true;
-    curtain.mesh.geometry.computeVertexNormals();
-  }
+  updateGeometry(surface.body.geometry, value.positions, field, value.materialHeight);
   dirty = true;
 }
 
@@ -223,8 +155,8 @@ function createBloom() {
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2,2),blur); quadScene.add(quad);
   const glowScene = new THREE.Scene(); glowScene.background=new THREE.Color(0);
   const glowMaterial = new THREE.ShaderMaterial({uniforms:{uTrace:traceUniform},side:THREE.DoubleSide,toneMapped:false,
-    vertexShader:`${vertexData}\nvoid main(){vLight=lightField;vRelief=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader:'varying vec3 vLight; varying vec3 vRelief; uniform float uTrace; void main(){float m=(1.-exp(-max(0.,vLight.x)/.20))*uTrace;float r=(1.-exp(-max(0.,vLight.y)/.035))*uTrace;float d=abs(fract(vRelief.z/.055+.5)-.5);float line=1.-smoothstep(.045,.045+max(fwidth(vRelief.z/.055)*.65,.025),d);gl_FragColor=vec4(vec3(1.,.43,.10)*(m*.15+r*.13)*line,1.);}' });
+    vertexShader:`${vertexData}\nvoid main(){vLight=lightField;vRelief=position;vMaterialHeight=materialHeight;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    fragmentShader:`varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; uniform float uTrace; ${attachedTraceShader} void main(){float m=survivingCoat(vLight.x,vRelief.xy)*uTrace;float r=(1.-exp(-max(0.,vLight.y)/.035))*uTrace;float d=abs(fract(vMaterialHeight/.055+.5)-.5);float line=1.-smoothstep(.045,.045+max(fwidth(vMaterialHeight/.055)*.65,.025),d);gl_FragColor=vec4(vec3(1.,.43,.10)*(m*.15+r*.13)*line,1.);}` });
   let glow;
   return {
     resize(width,height){size.set(Math.max(1,Math.round(width*.4)),Math.max(1,Math.round(height*.4))); targets.forEach(t=>t.setSize(size.x,size.y));},
@@ -327,7 +259,7 @@ async function loadRegion(id){
     if(base.base_positions) for(let i=0;i<base.base_positions.length;i+=3) bounds.expandByPoint(new THREE.Vector3(base.base_positions[i],base.base_positions[i+1],base.base_positions[i+2]*2.4));
     const center=bounds.getCenter(new THREE.Vector3());candidate.group.position.set(-center.x,-center.y,.12);
     const old=sculpture;surface=candidate;sculpture=candidate.group;candidate=null;
-    scene.add(sculpture);sequence=model;observations=ordered;currentRegion=id;sample={};skinSample={};lastSample='';
+    scene.add(sculpture);sequence=model;observations=ordered;currentRegion=id;sample={};lastSample='';
     player=createGalleryPlayback(model.snapshots.length);if(reduced.matches)player.playing=false;
     home={center:new THREE.Vector3(0,0,center.z+.12),radius:bounds.getBoundingSphere(new THREE.Sphere()).radius};
     bloom.bind();if(old){scene.remove(old);dispose(old);}resetView();renderPlayback();

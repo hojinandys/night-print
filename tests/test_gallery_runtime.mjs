@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createSurfaceSequence, sampleSurfaceMotion } from '../dist/gallery-surface.mjs';
-import { sampleLightSkin } from '../dist/gallery-light-skin.mjs';
 import { createGalleryPlayback, tickGalleryPlayback, toggleGalleryPlayback } from '../dist/gallery-playback.mjs';
 
 const source = readFileSync(new URL('../dist/gallery.js', import.meta.url), 'utf8');
@@ -65,12 +64,12 @@ function harness(packetOverride = ordinaryPacket) {
     $, status: $('gallery-status'), manifest, regionButtons, actions, reduced, renderer, canvas: renderer.domElement,
     names: { seoul: '서울', busan: '부산', jeju: '제주' },
     sculpture: null, surface: null, sequence: null, observations: null, player: null, currentRegion: undefined,
-    generation: 0, contextLost: false, dirty: false, previousTime: null, traces: true, speed: 1, lastSample: '', sample: {}, skinSample: {}, traceBlend: 1,
-    traceUniform: { value: 1 }, vertexData: '', document,
+    generation: 0, contextLost: false, dirty: false, previousTime: null, traces: true, speed: 1, lastSample: '', sample: {}, traceBlend: 1,
+    traceUniform: { value: 1 }, vertexData: '', attachedTraceShader: '', document,
     home: null, scene: new Group(), controls: { enableDamping: true, update() {} },
     bloom: { bind() {}, render() { draws.push(true); } },
     resetView() {}, console: { error(...args) { errors.push(args); } }, packet: packetOverride,
-    createSurfaceSequence, sampleSurfaceMotion, sampleLightSkin, createGalleryPlayback, tickGalleryPlayback, toggleGalleryPlayback,
+    createSurfaceSequence, sampleSurfaceMotion, createGalleryPlayback, tickGalleryPlayback, toggleGalleryPlayback,
     THREE: {
       Group, BufferGeometry: Geometry, BufferAttribute: class { constructor(array, itemSize) { this.array = array; this.itemSize = itemSize; } setUsage() { return this; } },
       Mesh, MeshStandardMaterial: Material, ShaderMaterial: Material,
@@ -84,7 +83,7 @@ function harness(packetOverride = ordinaryPacket) {
       },
     },
   });
-  vm.runInContext(['dispose', 'meshGeometry', 'surfaceMaterial', 'lightSkinMaterial', 'createCurtain', 'createSurface', 'updateGeometry', 'setSurface', 'clearCrossfade', 'applySample', 'label', 'syncPlayback', 'renderPlayback', 'loadRegion'].map(fn).join('\n'), context);
+  vm.runInContext(['dispose', 'meshGeometry', 'surfaceMaterial', 'createSurface', 'updateGeometry', 'setSurface', 'clearCrossfade', 'applySample', 'label', 'syncPlayback', 'renderPlayback', 'loadRegion'].map(fn).join('\n'), context);
   const clickStart = source.indexOf("$('gallery-reset').addEventListener");
   const clickEnd = source.indexOf('regionButtons.forEach(button=>button.addEventListener', clickStart);
   assert.ok(clickEnd > clickStart);
@@ -167,78 +166,57 @@ test('pause and speed selection retain the exact partial surface until playback 
   assert.notDeepEqual(positions(h), paused);
 });
 
-test('rendered light caps rise and peel independently while the observed body, pause and endpoints remain exact', async () => {
+test('one observed body carries moving material and retreating memory without floating geometry', async () => {
   const grid = { ...base, xy: new Float32Array([...base.xy, 5, 5]) };
+  const values = { 2015: [1,1,1,1.5,NaN], 2016: [1.2,2,1,1.5,NaN], 2017: [1.4,1.7,1,1.5,NaN] };
   const h = harness(async url => url.endsWith('/static') ? grid : {
-    z: new Float32Array([...frame(Number(url.split('/').at(-1))).z, NaN]),
+    z: new Float32Array(values[Number(url.split('/').at(-1))]),
   });
   await h.context.loadRegion('seoul');
-  advance(h, 0, 4400);
-  assert.equal(h.context.player.progress, .5);
-  const { surface, sequence } = h.context, expected = sampleSurfaceMotion(sequence.motions[0], .5);
-  const field = surface.body.geometry.attributes.lightField.array;
+  advance(h, 0, 11800);
+  assert.equal(h.context.player.index, 1); assert.equal(h.context.player.progress, .5);
+  const { surface, sequence } = h.context, expected = sampleSurfaceMotion(sequence.motions[1], .5);
+  const attributes = surface.body.geometry.attributes, field = attributes.lightField.array;
+  assert.equal(surface.group.children.length, 1, 'A transition cannot add detached surfaces or connecting walls');
+  assert.equal(surface.group.children[0], surface.body);
   assert.deepEqual(positions(h), Array.from(expected.positions));
-  assert.ok(field[1] > 0); assert.equal(field[2], 0, 'Rising position does not emit a retreat signal');
-  assert.ok(field[5] > 0); assert.equal(field[4], 0, 'Falling position does not emit a rise signal');
-  assert.ok(Array.from(field.slice(6)).every(value => value === 0), 'Unchanged and unobserved positions have neither accent nor new memory');
+  assert.deepEqual(Array.from(attributes.materialHeight.array), Array.from(expected.materialHeight));
+  assert.notEqual(attributes.materialHeight.array[0], expected.z[0], 'Engraved material advects while the same measured surface fills');
+  assert.notEqual(attributes.materialHeight.array[1], expected.z[1], 'Retreat also moves the engraved material on the single surface');
+  assert.ok(field[1] > 0); assert.equal(field[2], 0, 'A rising location does not receive the retreat front');
+  assert.ok(field[5] > 0); assert.equal(field[4], 0, 'A falling location does not receive the rise front');
+  assert.ok(field[3] < sequence.snapshots[1].retained[1] && field[3] > sequence.snapshots[2].retained[1],
+    'Previously retained light is removed as this same surface descends');
+  assert.ok(Array.from(field.slice(6)).every(value => value === 0), 'Static and missing locations receive no new light');
+  assert.ok(!Array.from(surface.body.geometry.index.array).includes(4));
+  assert.equal(attributes.materialHeight.array[4], 0);
   for (let i = 0; i < expected.z.length; i++) {
-    assert.equal(field[i*3+1], Math.fround(expected.gain[i] * expected.activity));
-    assert.equal(field[i*3+2], Math.fround(expected.loss[i] * expected.activity));
+    assert.equal(field[i*3], expected.retained[i]);
+    assert.equal(field[i*3+1], expected.riseFront[i]);
+    assert.equal(field[i*3+2], expected.retreatFront[i]);
   }
-  const skin = sampleLightSkin(sequence.motions[0], .5, expected);
-  const growing = surface.skins.find(item => item.kind === 'gain').mesh;
-  const peeling = surface.skins.find(item => item.kind === 'loss').mesh;
-  assert.ok(growing.geometry.attributes.position.array[2] > expected.z[0], 'The gain cap genuinely rises above the observed body');
-  assert.ok(peeling.geometry.attributes.position.array[5] > sequence.snapshots[0].z[1], 'The former loss surface lifts away from the descending observed body');
-  const midLossVisibility = peeling.geometry.attributes.lightField.array[4];
-  const midLossHeight = peeling.geometry.attributes.position.array[5];
-  assert.ok(midLossVisibility > 0);
-  for (const { mesh, kind } of surface.skins) {
-    assert.equal(mesh.visible, true);
-    const p = mesh.geometry.attributes.position.array, f = mesh.geometry.attributes.lightField.array;
-    assert.deepEqual(Array.from(p), Array.from(skin[`${kind}Positions`]));
-    assert.deepEqual(Array.from(f), Array.from(skin[`${kind}Field`]));
-    for (let i = 0; i < expected.z.length; i++) {
-      assert.equal(p[i*3], expected.positions[i*3]); assert.equal(p[i*3+1], expected.positions[i*3+1]);
-      if (!expected[kind][i]) assert.deepEqual(Array.from(f.slice(i*3,i*3+3)), [0,0,0],
-        'An inactive or missing vertex cannot be visible in either optical skin');
-    }
-  }
-  assert.equal(surface.curtain.mesh.visible, true);
-  const sidePositions = surface.curtain.mesh.geometry.attributes.position.array;
-  const sideFields = surface.curtain.mesh.geometry.attributes.lightField.array;
-  for (let n = 0; n < surface.curtain.mapping.length; n++) {
-    const [i, top] = surface.curtain.mapping[n];
-    assert.ok(i < 4, 'The unobserved vertex cannot acquire a connecting curtain');
-    const expectedPosition = top ? skin.gainPositions : expected.positions;
-    assert.deepEqual(Array.from(sidePositions.slice(n*3,n*3+3)), Array.from(expectedPosition.slice(i*3,i*3+3)));
-    if (!expected.gain[i]) assert.equal(sideFields[n*3+1], 0);
-  }
-  const capture = () => [surface.body, ...surface.skins.map(item => item.mesh), surface.curtain.mesh].map(mesh => ({
-    position: Array.from(mesh.geometry.attributes.position.array),
-    light: Array.from(mesh.geometry.attributes.lightField.array), visible: mesh.visible,
-  }));
+  const capture = () => ({
+    position: Array.from(attributes.position.array), light: Array.from(attributes.lightField.array),
+    material: Array.from(attributes.materialHeight.array), meshes: surface.group.children.length,
+  });
   h.$('gallery-replay').click();
   const paused = capture();
   h.$('gallery-speed').value = '.5'; h.$('gallery-speed').handlers.change();
-  advance(h, 4500, 8000);
-  assert.deepEqual(capture(), paused, 'Pause preserves every body, optical skin and curtain position, field and visibility');
+  advance(h, 11900, 15000);
+  assert.deepEqual(capture(), paused, 'Pause and speed selection preserve the body, all light fields and material coordinates');
   h.$('gallery-speed').value = '1'; h.$('gallery-speed').handlers.change();
   h.$('gallery-replay').click(); h.renderer.loop(20000);
   assert.deepEqual(capture(), paused);
-  advance(h, 20100, 22400);
-  assert.equal(h.context.player.progress, .9);
-  assert.ok(peeling.geometry.attributes.position.array[5] > midLossHeight, 'The old skin continues to separate before it vanishes');
-  assert.ok(peeling.geometry.attributes.lightField.array[4] < midLossVisibility, 'The raised old skin erodes instead of collapsing back into the surface');
-  advance(h, 22500, 23000);
-  assert.equal(h.context.player.index, 1); assert.equal(h.context.player.phase, 'hold');
-  assert.deepEqual(positions(h), Array.from(sequence.snapshots[1].positions));
+  advance(h, 20100, 23000);
+  assert.equal(h.context.player.index, 2); assert.equal(h.context.player.phase, 'complete');
+  assert.deepEqual(positions(h), Array.from(sequence.snapshots[2].positions));
+  assert.deepEqual(Array.from(attributes.materialHeight.array), Array.from(sequence.snapshots[2].z),
+    'At the next actual observation, engraving and observed height settle exactly together');
   for (let i = 0; i < expected.z.length; i++) {
     assert.equal(field[i*3+1], 0); assert.equal(field[i*3+2], 0);
-    assert.equal(field[i*3], sequence.snapshots[1].retained[i]);
+    assert.equal(field[i*3], sequence.snapshots[2].retained[i]);
   }
-  assert.ok(surface.skins.every(({ mesh }) => !mesh.visible));
-  assert.equal(surface.curtain.mesh.visible, false);
+  assert.equal(surface.group.children.length, 1);
 });
 
 test('a hidden tab does not consume observation time or jump when it becomes visible', async () => {
@@ -290,8 +268,9 @@ test('the original plinth frames the artwork without modifying observations and 
   const original = Array.from(foundation.base_positions);
   const h = harness(async url => url.endsWith('/static') ? foundation : frame(Number(url.split('/').at(-1))));
   await h.context.loadRegion('seoul');
-  const visible = h.context.surface, optical = new Set([...visible.skins.map(item => item.mesh), visible.curtain.mesh]);
-  const plinth = visible.group.children.find(child => child !== visible.body && !optical.has(child));
+  const visible = h.context.surface;
+  assert.equal(visible.group.children.length, 2, 'Only the measured body and original base are rendered');
+  const plinth = visible.group.children.find(child => child !== visible.body);
   assert.ok(plinth, 'The supplied non-observation foundation is rendered separately from the measured body');
   assert.deepEqual(Array.from(visible.body.geometry.attributes.position.array).filter((_, i) => i % 3 === 2), Array.from(frame().z));
   assert.deepEqual(Array.from(plinth.geometry.attributes.position.array), original);
@@ -305,9 +284,7 @@ test('the original plinth frames the artwork without modifying observations and 
   await h.context.loadRegion('busan');
   assert.equal(plinth.geometry.disposed, true);
   assert.equal(plinth.material.disposed, true);
-  for (const mesh of optical) {
-    assert.equal(mesh.geometry.disposed, true, 'Replacing a region disposes every optical skin and its curtain');
-    assert.equal(mesh.material.disposed, true);
-  }
+  assert.equal(visible.body.geometry.disposed, true);
+  assert.equal(visible.body.material.disposed, true);
   assert.equal(h.context.scene.children.length, 1);
 });
