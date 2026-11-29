@@ -6,11 +6,11 @@
   <meta name="theme-color" content="#080b10">
   <meta name="description" content="서울·부산·제주의 공개 야간광으로 읽는 데이터 아트. 빛이 늘어난 곳과 줄어든 곳을 직접 돌아봅니다.">
   <title>밤의 지문 — 평균이 지운 자리</title>
-  <link rel="stylesheet" href="./style.css?v=33310b3d155b">
+  <link rel="stylesheet" href="./style.css?v=80d1cfbc5ec8">
   <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
-  <script src="./app.js?v=e49de8ec074b" type="module"></script>
+  <script src="./app.js?v=5ad51f5006fc" type="module"></script>
 </head>
-<body>
+<body class="art-first">
   <a class="skip-link" href="#artwork">작품으로 이동</a>
   <header class="site-header">
     <a class="brand" href="./" aria-label="밤의 지문 처음으로"><span>성호진</span><span class="brand-sub">데이터 아트</span></a>
@@ -36,15 +36,15 @@
     <section id="artwork" class="artwork" aria-labelledby="art-title" aria-busy="true">
       <div class="art-toolbar">
         <div class="region-tabs" role="group" aria-label="감상할 지역">
-          <button type="button" class="active" data-region="all" aria-pressed="true">세 지역</button>
-          <button type="button" data-region="seoul" aria-pressed="false">서울</button>
+          <button type="button" class="active" data-region="seoul" aria-pressed="true">서울</button>
           <button type="button" data-region="busan" aria-pressed="false">부산</button>
           <button type="button" data-region="jeju" aria-pressed="false">제주</button>
+          <button type="button" data-region="all" aria-pressed="false">세 지역</button>
         </div>
         <div class="toolbar-actions"><div class="mode-switch" role="group" aria-label="표현할 값">
           <button type="button" class="active" data-mode="absolute" aria-pressed="true">밝기</button>
           <button type="button" data-mode="change" aria-pressed="false">변화</button>
-        </div><button id="cinema-toggle" type="button" aria-pressed="false">화면 채우기</button></div>
+        </div><button id="cinema-toggle" type="button" aria-pressed="false">화면 채우기</button><button id="explore-toggle" type="button" aria-expanded="false" aria-controls="place-panel place-stories guided-story place-story-panel" disabled>기록 펼치기</button></div>
       </div>
       <div class="experience-tools" role="group" aria-label="감상 도구">
         <button id="compare-toggle" type="button" aria-pressed="false" aria-controls="pair-controls single-viewport"><span class="compare-switch" aria-hidden="true"></span><span id="compare-action">비교 켜기</span></button>

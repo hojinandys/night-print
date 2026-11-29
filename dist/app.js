@@ -12,7 +12,7 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
     read: () => window.localStorage.getItem(PLAYBACK_SPEED_KEY),
     write: value => window.localStorage.setItem(PLAYBACK_SPEED_KEY, value),
   });
-  const state = { data: null, region: 'all', mode: 'absolute', yearIndex: 0, district: null, zoom: false, renderToken: 0, guide: null, guideTarget: null, compare: false, compareA: null, compareB: null, quality: false, threshold: '0.5', infoHidden: false, immersive: false, archiveId: null, history: null, historyLoading: false, interaction: null, placeStory: null };
+  const state = { data: null, region: 'seoul', mode: 'absolute', yearIndex: 0, district: null, zoom: false, renderToken: 0, guide: null, guideTarget: null, compare: false, compareA: null, compareB: null, quality: false, threshold: '0.5', infoHidden: false, exploring: false, immersive: false, archiveId: null, history: null, historyLoading: false, interaction: null, placeStory: null };
   const interactionCache = createObservationCache();
   const immersiveFocus = createImmersiveFocus($('artwork'), $('cinema-toggle'));
   let loadingKey = '', loadingPromise = null, mapToken = 0, historyToken = 0, yearRequest = 0;
@@ -450,7 +450,7 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
     if (!state.data || (id !== 'all' && !state.data.regions.some((r) => r.id === id))) return;
     leaveGuide(); clearPlaceStory(); stopPlay(); state.region = id; state.district = null; state.zoom = false; state.interaction = null; if (id === 'all') state.compare = false; render();
     $('artwork').scrollIntoView({ behavior: reducedMotion.matches ? 'instant' : 'smooth', block: 'start' });
-    announce(id === 'all' ? '세 지역 비교' : `${label(region())} 안의 구·군·시를 선택할 수 있습니다.`);
+    announce(id === 'all' ? '세 지역 함께 보기' : state.exploring ? `${label(region())} 안의 구·군·시를 선택할 수 있습니다.` : `${label(region())}의 작품입니다. 표면을 돌리거나 연도를 바꿔 감상하세요.`);
   }
   function setMode(mode, fromStory = false) {
     if (!state.data) return;
@@ -542,7 +542,7 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
     $('year-slider').value = String(state.yearIndex); $('year-slider').setAttribute('aria-valuetext', periodName(year())); $('selected-year').textContent = periodLabel(year());
     document.querySelectorAll('[data-year-index]').forEach((button) => { const active = Number(button.dataset.yearIndex) === state.yearIndex; button.classList.toggle('active', active); button.setAttribute('aria-pressed', String(active)); });
     $('artwork').classList.toggle('pair-mode', state.compare);
-    $('artwork').classList.toggle('information-hidden', state.infoHidden);
+    $('artwork').classList.toggle('information-hidden', !state.exploring || state.infoHidden);
     $('pair-controls').hidden = !state.compare;
     $('pair-labels').hidden = !state.compare;
     $('timeline').hidden = state.compare;
@@ -576,7 +576,7 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
   function renderComparison() {
     const container = $('comparison'); container.replaceChildren();
     state.data.regions.forEach((r, index) => {
-      const values = series(r), plate = el('figure', 'art-plate'), button = el('button', 'plate-button'); button.type = 'button'; button.setAttribute('aria-label', `${label(r)} 확대하고 구·군·시 보기`); button.addEventListener('click', () => setRegion(r.id));
+      const values = series(r), plate = el('figure', 'art-plate'), button = el('button', 'plate-button'); button.type = 'button'; button.setAttribute('aria-label', `${label(r)} 한 작품을 3D로 보기`); button.addEventListener('click', () => setRegion(r.id));
       const heading = el('div', 'plate-label'); heading.append(el('span', 'plate-index', `0${index + 1}`), el('h2', '', label(r)), el('span', 'plate-link', '3D로 보기 ↗'));
       const value = el('p', 'plate-value', fmt(state.mode === 'change' ? values.change : values.mean, 2, state.mode === 'change')); value.append(el('small', '', units()));
       const visual = el('div', 'plate-image-wrap'), img = el('img'); img.src = imagePath(r); img.alt = `${label(r)} ${periodName(year())} ${state.mode === 'change' ? `${periodName(baseline())} 대비 변화` : observation()} 입체 작품`; img.draggable = false; img.decoding = 'async';
@@ -714,6 +714,7 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
   }
   function render() {
     if (!state.data) return;
+    syncExploration();
     renderHeading(); const all = state.region === 'all'; $('comparison').hidden = !all; $('region-detail').hidden = all;
     // Keep time selection beside the artwork, before the regional information on mobile.
     const timeline = $('timeline'), timelineHost = $(all ? 'overview-timeline' : 'detail-timeline');
@@ -786,11 +787,47 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
     render(); announce(state.compare ? '비교 켜짐. A와 B를 함께 회전합니다. 비교 끄기를 누르면 한 작품으로 돌아갑니다.' : `비교 꺼짐. ${periodName(year())}의 한 작품을 크게 감상합니다.`);
   }
   function syncInfo() {
-    $('artwork').classList.toggle('information-hidden',state.infoHidden);
+    $('artwork').classList.toggle('information-hidden', !state.exploring || state.infoHidden);
     $('info-toggle').setAttribute('aria-expanded',String(!state.infoHidden));
     $('info-toggle').textContent = state.infoHidden ? '정보 펼치기' : '정보 접기';
-    $('place-panel').hidden = state.infoHidden;
+    $('place-panel').hidden = !state.exploring || state.infoHidden;
     fitImmersiveCanvas();
+  }
+  function syncExploration() {
+    document.body.classList.toggle('records-open', state.exploring);
+    $('explore-toggle').disabled = !state.data;
+    $('explore-toggle').setAttribute('aria-expanded', String(state.exploring));
+    $('explore-toggle').textContent = state.exploring ? '기록 접기' : '기록 펼치기';
+    syncInfo();
+  }
+  function setExploration(open) {
+    if (!state.data || state.exploring === open) return;
+    state.exploring = open;
+    if (open) {
+      // Disclosure changes the surrounding reading space, never the observation
+      // or a running transition. The renderer resizes without resetting its view.
+      state.infoHidden = false;
+      syncExploration();
+      announce('지도와 수치, 장소의 기록을 펼쳤습니다. 현재 관측과 시점은 유지합니다.');
+      return;
+    }
+    stopPlay(); leaveGuide(); clearPlaceStory();
+    // A hidden comparison must not strand playback. Keep its complete B
+    // observation as the single work, just like the existing comparison exit.
+    if (state.compare) {
+      state.compare = false;
+      state.mode = 'absolute';
+      state.yearIndex = yearIndex(state.compareB);
+    }
+    state.quality = false; state.district = null; state.zoom = false;
+    pendingFocus = null;
+    $('show-markers').checked = false;
+    viewer?.select(null);
+    viewer?.setQualityVisible?.(false);
+    viewer?.setMarkersVisible(false);
+    syncExploration(); render();
+    $('explore-toggle').focus({ preventScroll: true });
+    announce(`기록을 접었습니다. ${periodName(year())}의 작품을 자유롭게 감상하세요.`);
   }
   function fitImmersiveCanvas() {
     if (!state.immersive) return;
@@ -949,7 +986,7 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
     if (!state.data) {
       const hash = window.location.hash.slice(1);
       const linkedRegion = new URLSearchParams(window.location.search).get('region') || new URLSearchParams(hash).get('region') || hash;
-      if (data.regions.some((item) => item.id === linkedRegion)) state.region = linkedRegion;
+      if (linkedRegion === 'all' || data.regions.some((item) => item.id === linkedRegion)) state.region = linkedRegion;
     }
     const oldYear = state.data ? year() : null, wasLatest = !state.data || state.yearIndex === state.data.years.length - 1;
     state.data = data; state.yearIndex = wasLatest ? data.years.length - 1 : Math.max(0, data.years.indexOf(oldYear));
@@ -999,6 +1036,7 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
     render(); viewer?.setQualityVisible?.(state.quality);
   });
   $('change-threshold').addEventListener('change', (event) => { state.threshold = event.target.value; if (state.region !== 'all') renderQuality(region().districts.find((d) => String(d.id) === String(state.district)) || region()); });
+  $('explore-toggle').addEventListener('click', () => setExploration(!state.exploring));
   $('info-toggle').addEventListener('click', () => { state.infoHidden = !state.infoHidden; syncInfo(); });
   $('cinema-toggle').addEventListener('click',toggleImmersive);
   window.addEventListener('resize', fitImmersiveCanvas);
