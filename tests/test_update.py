@@ -104,6 +104,14 @@ class UpdateTests(unittest.TestCase):
                 (d/'stage/vendor'/module).unlink()
                 with self.assertRaisesRegex(ValueError,'dependency'):update.validate_site(d/'stage')
 
+    def test_gallery_and_records_dependencies_are_required_together(self):
+        for name in ('records.html','gallery.js','gallery.css','gallery-geometry.mjs'):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as d:
+                staged=Path(d)/'stage';fake_site(staged);interactive_files(staged)
+                (staged/name).unlink()
+                with self.assertRaisesRegex(ValueError,'dependency'):
+                    update.validate_site(staged)
+
     def test_viewer_cannot_silently_publish_without_3d_manifest(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'stage';fake_site(p);(p/'viewer3d.js').write_text('3D enabled')
@@ -122,6 +130,8 @@ class UpdateTests(unittest.TestCase):
             (source/'assets/geometry').mkdir(parents=True);(source/'assets/geometry/old.bin.gz').write_bytes(b'old observation')
             update.copy_interactive_viewer(source,destination)
             self.assertTrue(all((destination/f).exists() for f in update.VIEWER_FILES))
+            for name in ('records.html','gallery.js','gallery.css','gallery-geometry.mjs'):
+                self.assertEqual((destination/name).read_bytes(),(source/name).read_bytes())
             self.assertTrue((destination/'vendor/extra-license.txt').is_file())
             self.assertFalse((destination/'assets/geometry').exists())
 

@@ -36,7 +36,7 @@ async function interactionData(url) {
   }
   return interactionCache.get(url);
 }
-async function packet(url) {
+export async function packet(url) {
   if (packetCache.has(url)) {
     const cached = packetCache.get(url);
     packetCache.delete(url); packetCache.set(url, cached);
@@ -93,7 +93,7 @@ function lineGeometry(points, lengths, dimensions = 2, z = 0) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(segments, 3));
   return geometry;
 }
-function charcoalGround() {
+export function charcoalGround() {
   // A restrained spatial light field, independent of the white studio IBL.
   // Canvas colors are explicitly sRGB so the dark stage matches the page.
   const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1024;

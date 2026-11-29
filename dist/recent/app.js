@@ -12,13 +12,13 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
     read: () => window.localStorage.getItem(PLAYBACK_SPEED_KEY),
     write: value => window.localStorage.setItem(PLAYBACK_SPEED_KEY, value),
   });
-  const state = { data: null, region: 'seoul', mode: 'absolute', yearIndex: 0, district: null, zoom: false, renderToken: 0, guide: null, guideTarget: null, compare: false, compareA: null, compareB: null, quality: false, threshold: '0.5', infoHidden: false, exploring: false, immersive: false, archiveId: null, history: null, historyLoading: false, interaction: null, placeStory: null };
+  const state = { data: null, region: 'seoul', mode: 'absolute', yearIndex: 0, district: null, zoom: false, renderToken: 0, guide: null, guideTarget: null, compare: false, compareA: null, compareB: null, quality: false, threshold: '0.5', infoHidden: false, exploring: document.body.classList.contains('records-page'), immersive: false, archiveId: null, history: null, historyLoading: false, interaction: null, placeStory: null };
   const interactionCache = createObservationCache();
   const immersiveFocus = createImmersiveFocus($('artwork'), $('cinema-toggle'));
   let loadingKey = '', loadingPromise = null, mapToken = 0, historyToken = 0, yearRequest = 0;
   let viewerModulePromise = null, webglUnavailable = false, rendererUnavailable = false;
   const imageCache = new Map();
-  const viewerModule = () => viewerModulePromise ||= import('./viewer3d.js?v=af760e2702e0');
+  const viewerModule = () => viewerModulePromise ||= import('./viewer3d.js?v=258a8cfa4d64');
   let viewerPromise = null, viewer = null, viewerKey = '', viewerReady = false, pendingFocus = null;
   let pendingPlaceFocus = null, pendingComparison = null, pendingYearPresentation = null;
   const finite = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -738,6 +738,7 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
   function render() {
     if (!state.data) return;
     syncExploration();
+    syncEditionLinks();
     renderHeading(); const all = state.region === 'all'; $('comparison').hidden = !all; $('region-detail').hidden = all;
     // Keep time selection beside the artwork, before the regional information on mobile.
     const timeline = $('timeline'), timelineHost = $(all ? 'overview-timeline' : 'detail-timeline');
@@ -937,10 +938,32 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
     if (!state.data || state.compare || state.yearIndex >= state.data.years.length - 1) return;
     prepareYear(state.yearIndex + 1).catch(() => {});
   }
+  function recordsEditionHref(value) {
+    const target = new URL(value, window.location.href);
+    if (target.origin !== window.location.origin) return target.href;
+    if (target.pathname.endsWith('/')) target.pathname += 'records.html';
+    else if (target.pathname.endsWith('/index.html')) target.pathname = target.pathname.replace(/index\.html$/, 'records.html');
+    if (target.pathname.endsWith('/records.html')) {
+      const valid = state.region === 'all' || state.data?.regions.some(item => item.id === state.region);
+      if (valid) target.searchParams.set('region', state.region);
+    }
+    return target.href;
+  }
+  function syncEditionLinks() {
+    // Region changes include direct tabs and curated stories; both render the
+    // current observation without reconfiguring the edition's static content.
+    $('edition-links').querySelectorAll('a').forEach(link => { link.href = recordsEditionHref(link.href); });
+  }
+  function initialRegion(data, location = window.location) {
+    const hash = location.hash.slice(1);
+    const requested = new URLSearchParams(location.search).get('region') || new URLSearchParams(hash).get('region') || hash;
+    if (requested === 'all' || data.regions.some(item => item.id === requested)) return requested;
+    return data.regions.find(item => item.id === 'seoul')?.id || data.regions[0].id;
+  }
   function configureEdition() {
     const data = state.data, source = data.source || {}, isMonthly = monthly();
     document.body.classList.toggle('monthly-edition', isMonthly);
-    document.title = `밤의 지문 — ${isMonthly ? '최근 같은 달의 관측' : '평균이 지운 자리'}`;
+    document.title = `밤의 지문 — 기록 · ${isMonthly ? '최근 같은 달의 관측' : '장기 변화'}`;
     document.querySelector('meta[name="description"]').content = `서울·부산·제주의 ${isMonthly ? '같은 달' : '연간'} 야간광을 입체로 옮긴 데이터 아트. 빛이 늘어난 곳과 줄어든 곳을 돌아봅니다.`;
     $('opening-copy').textContent = isMonthly ? `${periodName(data.years[0])}과 ${periodName(data.years.at(-1))}의 야간광을 입체로 옮겼습니다. 같은 달, 달라진 빛을 돌아보세요.` : '서울·부산·제주의 야간광을 입체로 옮겼습니다. 빛이 늘어난 곳과 줄어든 곳을 직접 돌아보세요.';
     $('comparison').setAttribute('aria-label', `세 지역 같은 ${isMonthly ? '월간 관측' : '연도'} 비교`);
@@ -972,7 +995,7 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
     const editions = $('edition-links'); editions.replaceChildren();
     (data.edition_links || []).forEach((item) => {
       if (typeof item.url !== 'string' || !/^(\.\.?\/|https?:\/\/)/.test(item.url)) return;
-      const link = el('a', item.active ? 'active' : '', item.label); link.href = item.url;
+      const link = el('a', item.active ? 'active' : '', item.label); link.href = recordsEditionHref(item.url);
       if (item.active) link.setAttribute('aria-current', 'page');
       editions.append(link);
     });
@@ -1006,11 +1029,7 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
     if (!Array.isArray(data.years) || !data.years.length || !Array.isArray(data.regions) || data.regions.length !== 3) throw new Error('Invalid artwork manifest');
     cancelYearPresentation(); cancelPendingComparison();
     clearPlaceStory();
-    if (!state.data) {
-      const hash = window.location.hash.slice(1);
-      const linkedRegion = new URLSearchParams(window.location.search).get('region') || new URLSearchParams(hash).get('region') || hash;
-      if (linkedRegion === 'all' || data.regions.some((item) => item.id === linkedRegion)) state.region = linkedRegion;
-    }
+    if (!state.data) state.region = initialRegion(data);
     const oldYear = state.data ? year() : null, wasLatest = !state.data || state.yearIndex === state.data.years.length - 1;
     state.data = data; state.yearIndex = wasLatest ? data.years.length - 1 : Math.max(0, data.years.indexOf(oldYear));
     state.interaction = null; viewerKey = ''; loadingKey = ''; ++state.renderToken; ++mapToken;
