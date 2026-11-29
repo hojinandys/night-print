@@ -166,6 +166,53 @@ test('pause and speed selection retain the exact partial surface until playback 
   assert.notDeepEqual(positions(h), paused);
 });
 
+test('rendered rise and retreat remain distinct, bounded and stable through pause and settle at the observation', async () => {
+  const h = harness(); await h.context.loadRegion('seoul');
+  advance(h, 0, 4400);
+  assert.equal(h.context.player.progress, .5);
+  const { surface, sequence } = h.context, expected = sampleSurfaceMotion(sequence.motions[0], .5);
+  const field = surface.body.geometry.attributes.lightField.array;
+  assert.deepEqual(positions(h), Array.from(expected.positions));
+  assert.ok(field[1] > 0); assert.equal(field[2], 0, 'Rising position does not emit a retreat signal');
+  assert.ok(field[5] > 0); assert.equal(field[4], 0, 'Falling position does not emit a rise signal');
+  assert.deepEqual(Array.from(field.slice(6)), [0,0,0,0,0,0], 'Unchanged positions have neither accent nor new memory');
+  for (let i = 0; i < expected.z.length; i++) {
+    assert.equal(field[i*3+1], Math.fround(expected.gain[i] * expected.activity));
+    assert.equal(field[i*3+2], Math.fround(expected.loss[i] * expected.activity));
+  }
+  for (const { mesh } of surface.veils) {
+    assert.equal(mesh.visible, true);
+    const p = mesh.geometry.attributes.position.array, f = mesh.geometry.attributes.lightField.array;
+    for (let i = 0; i < expected.z.length; i++) {
+      assert.equal(p[i*3], expected.positions[i*3]); assert.equal(p[i*3+1], expected.positions[i*3+1]);
+      const old = sequence.snapshots[0].z[i], current = expected.z[i];
+      assert.ok(p[i*3+2] >= Math.min(old,current)-1e-6 && p[i*3+2] <= Math.max(old,current)+1e-6,
+        'The actual rendered veil stays between its current and prior observed surface');
+      if (!expected.loss[i]) { assert.equal(p[i*3+2], current); assert.equal(f[i*3+2], 0); }
+    }
+  }
+  const capture = () => [surface.body, ...surface.veils.map(veil => veil.mesh)].map(mesh => ({
+    position: Array.from(mesh.geometry.attributes.position.array),
+    light: Array.from(mesh.geometry.attributes.lightField.array), visible: mesh.visible,
+  }));
+  h.$('gallery-replay').click();
+  const paused = capture();
+  h.$('gallery-speed').value = '.5'; h.$('gallery-speed').handlers.change();
+  advance(h, 4500, 8000);
+  assert.deepEqual(capture(), paused, 'Pause preserves body accents and the retreat veil, as well as geometry');
+  h.$('gallery-speed').value = '1'; h.$('gallery-speed').handlers.change();
+  h.$('gallery-replay').click(); h.renderer.loop(20000);
+  assert.deepEqual(capture(), paused);
+  advance(h, 20100, 23000);
+  assert.equal(h.context.player.index, 1); assert.equal(h.context.player.phase, 'hold');
+  assert.deepEqual(positions(h), Array.from(sequence.snapshots[1].positions));
+  for (let i = 0; i < expected.z.length; i++) {
+    assert.equal(field[i*3+1], 0); assert.equal(field[i*3+2], 0);
+    assert.equal(field[i*3], sequence.snapshots[1].retained[i]);
+  }
+  assert.ok(surface.veils.every(({ mesh }) => !mesh.visible));
+});
+
 test('a hidden tab does not consume observation time or jump when it becomes visible', async () => {
   const h = harness(); await h.context.loadRegion('seoul'); advance(h, 0, 2200);
   const previous = positions(h), elapsed = h.context.player.elapsed;

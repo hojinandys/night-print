@@ -37,20 +37,58 @@ test('actual gains and losses stay spatially separate from unchanged and unobser
   assert.ok(![...result.indices].includes(4)); assert.equal(result.observed[4], 0);
 });
 
+test('change emphasis lasts through the motion and settles without altering measured shape or sign', () => {
+  const sequence = createSurfaceSequence(base, [frame([1, 4, 2, 3, null]), frame([3, 2, 2, 4, null])]);
+  const motion = sequence.motions[0];
+  for (const t of [0, 1]) assert.equal(sampleSurfaceMotion(motion, t).activity, 0);
+  for (const t of [.25, .5, .7]) {
+    const result = sampleSurfaceMotion(motion, t);
+    assert.equal(result.activity, 1, 'Visible change is sustained instead of compressed into a brief pulse');
+    const rising = Array.from(result.gain, value => value * result.activity);
+    const retreating = Array.from(result.loss, value => value * result.activity);
+    assert.deepEqual(rising, [2, 0, 0, 1, 0]);
+    assert.deepEqual(retreating, [0, 2, 0, 0, 0]);
+    for (let i = 0; i < motion.count; i++) {
+      assert.ok(rising[i] <= motion.gain[i] && retreating[i] <= motion.loss[i]);
+      assert.ok(rising[i] === 0 || retreating[i] === 0);
+    }
+  }
+  let previous = 0;
+  for (let step = 0; step <= 1000; step++) {
+    const t = step / 1000, result = sampleSurfaceMotion(motion, t);
+    assert.ok(result.activity >= 0 && result.activity <= 1);
+    assert.ok(Math.abs(result.activity - previous) < .012, 'Emphasis does not jump at phase boundaries');
+    previous = result.activity;
+    for (let i = 0; i < motion.count; i++) {
+      near(result.z[i], motion.from.z[i] + motion.delta[i] * result.eased);
+    }
+  }
+  assert.ok(sampleSurfaceMotion(motion, .0001).activity < 1e-6);
+  assert.ok(sampleSurfaceMotion(motion, .9999).activity < 1e-6);
+  const reused = {}, expected = structuredClone(sampleSurfaceMotion(motion, .83));
+  sampleSurfaceMotion(motion, .83, reused);
+  sampleSurfaceMotion(motion, .2, reused);
+  assert.deepEqual(sampleSurfaceMotion(motion, .83, reused), expected,
+    'Returning to a paused time does not depend on previously displayed motion');
+});
+
 test('a delayed retreat skin stays between old and current height and disappears at both observations', () => {
   const motion = createSurfaceSequence(base, [frame(4), frame(1)]).motions[0];
   const output = {}, buffers = [];
-  let previous = 4;
+  let previous = 4, previousShell = 4;
   for (let step = 0; step <= 100; step++) {
     const t = step / 100, moment = sampleSurfaceMotion(motion, t, output);
     assert.equal(moment, output); buffers.push(moment.positions);
     assert.ok(moment.z[0] <= previous); previous = moment.z[0];
+    assert.ok(moment.retreatZ[0] <= previousShell); previousShell = moment.retreatZ[0];
     assert.ok(moment.retreatZ[0] >= moment.z[0] && moment.retreatZ[0] <= 4);
     near(moment.retreatGap[0], moment.retreatZ[0] - moment.z[0]);
     assert.ok(moment.retreatOpacity[0] >= 0 && moment.retreatOpacity[0] <= 1);
     if (t === 0 || t === 1) assert.equal(moment.retreatGap[0], 0);
   }
   assert.ok(buffers.every(item => item === buffers[0]), 'Per-frame positions are reused');
+  assert.ok(sampleSurfaceMotion(motion, .5).retreatGap[0] > motion.loss[0] * .3,
+    'The retreat trace visibly retains the prior surface while remaining bounded by it');
   assert.equal(sampleSurfaceMotion(motion, .5).eased, .5);
   assert.equal(sampleSurfaceMotion(motion, -2).eased, 0); assert.equal(sampleSurfaceMotion(motion, 5).eased, 1);
   assert.equal(sampleSurfaceMotion(motion, NaN), null);
@@ -76,12 +114,14 @@ test('changed coverage crossfades actual meshes without retaining stale interpol
   const changed = sequence.motions[1]; assert.equal(changed.compatible, false);
   const result = sampleSurfaceMotion(changed, .5, output);
   assert.equal(result.mode, 'crossfade'); assert.equal(result.positions, null); assert.equal(result.indices, null);
+  assert.equal(result.activity, 0, 'Incompatible coverage cannot retain a prior frame\'s change emphasis');
   assert.equal(result.fromOpacity, .5); assert.equal(result.toOpacity, .5);
   assert.deepEqual([...changed.to.retained], [0, 0, 0, 0, 0]);
   assert.equal(changed.to.resetAt, 2); assert.equal(changed.to.observed[3], 0);
   assert.equal(sampleSurfaceMotion(changed, 1).toOpacity, 1);
   const restored = sampleSurfaceMotion(sequence.motions[2], .5, output);
   assert.equal(restored.mode, 'surface'); assert.ok(restored.positions instanceof Float32Array);
+  assert.equal(restored.activity, 1);
   assert.equal(restored.retained[3], 0); assert.equal(restored.retreatOpacity[3], 0);
 });
 

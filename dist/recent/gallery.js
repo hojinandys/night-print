@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
 import { packet, charcoalGround } from './viewer3d.js?v=258a8cfa4d64';
-import { createSurfaceSequence, sampleSurfaceMotion } from './gallery-surface.mjs?v=d4a88cd53080';
+import { createSurfaceSequence, sampleSurfaceMotion } from './gallery-surface.mjs?v=17892c11f740';
 import { createGalleryPlayback, tickGalleryPlayback, toggleGalleryPlayback } from './gallery-playback.mjs?v=58d27be5ecf2';
 
 // The artwork moves the original observed surface. History is surviving
@@ -45,26 +45,27 @@ function surfaceMaterial() {
     shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
       float memory = (1.0 - exp(-max(0.0,vLight.x) / .20)) * uTrace;
-      float rise = (1.0 - exp(-max(0.0,vLight.y) / .10)) * uTrace;
-      float retreat = (1.0 - exp(-max(0.0,vLight.z) / .10)) * uTrace;
+      float rise = (1.0 - exp(-max(0.0,vLight.y) / .035)) * uTrace;
+      float retreat = (1.0 - exp(-max(0.0,vLight.z) / .035)) * uTrace;
       float grain = fract(sin(dot(vRelief.xy, vec2(127.1,311.7))) * 43758.5453);
       float linePhase = vRelief.z / .055;
       float lineDistance = abs(fract(linePhase + .5) - .5);
       float engraving = 1.0 - smoothstep(.045, .045 + max(fwidth(linePhase)*.65,.025), lineDistance);
       diffuseColor.rgb *= .86 + grain * .19;
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.07,.036,.011), memory*.18 + rise*.10);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.028,.061,.085), retreat*.23);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.020,.042,.065), retreat*.32);
       diffuseColor.rgb += engraving * vec3(.11,.058,.018) * (.6 + memory*.35);
     `);
     shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
       #include <emissivemap_fragment>
       totalEmissiveRadiance += vec3(.8,.29,.035) * memory * .045;
-      totalEmissiveRadiance += vec3(1.8,.73,.11) * rise * .18;
+      totalEmissiveRadiance += vec3(1.8,.73,.11) * rise * .11;
       totalEmissiveRadiance += vec3(.055,.13,.18) * retreat * .12;
-      totalEmissiveRadiance += engraving * vec3(.80,.45,.13) * (.52 + memory*.42 + rise*.90);
+      vec3 engravedLight = mix(vec3(.80,.45,.13), vec3(.10,.46,.76), retreat*.92);
+      totalEmissiveRadiance += engraving * engravedLight * (.52 + memory*.42 + rise*1.70);
     `);
   };
-  material.customProgramCacheKey = () => 'night-print-luminous-surface-2';
+  material.customProgramCacheKey = () => 'night-print-luminous-surface-3';
   return material;
 }
 function veilMaterial(fraction) {
@@ -74,12 +75,12 @@ function veilMaterial(fraction) {
     vertexShader: `${vertexData}\nvoid main(){vLight=lightField; vRelief=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
     fragmentShader: `varying vec3 vLight; varying vec3 vRelief; uniform float uTrace; uniform float uLayer;
       void main(){
-        float amount=(1.0-exp(-max(0.0,vLight.z)/.055))*uTrace;
+        float amount=(1.0-exp(-max(0.0,vLight.z)/.015))*uTrace;
         if(amount<.002) discard;
         float band=abs(fract(vRelief.z/.055+.5)-.5);
         float edge=1.0-smoothstep(.025,.025+max(fwidth(vRelief.z/.055)*.8,.025),band);
         float silk=.84+.16*sin(vRelief.x*8.0+vRelief.y*5.0);
-        gl_FragColor=vec4(vec3(.17,.46,.66)*(1.0+edge*.75),amount*(.025+.10*uLayer)*silk);
+        gl_FragColor=vec4(vec3(.17,.46,.66)*(1.0+edge*.35),amount*(.04+.17*uLayer)*silk);
       }`,
   });
 }
@@ -97,7 +98,7 @@ function createSurface(snapshot, base) {
     const plinth = new THREE.Mesh(foundation,new THREE.MeshStandardMaterial({color:new THREE.Color(.012,.017,.025),metalness:.62,roughness:.37,envMapIntensity:.05,flatShading:true,side:THREE.DoubleSide}));
     plinth.castShadow=true;plinth.receiveShadow=true;plinth.scale.z=2.4;group.add(plinth);
   }
-  const veils = [.3,.65,1].map(fraction => {
+  const veils = [.45,1].map(fraction => {
     const geometry = meshGeometry(snapshot), mesh = new THREE.Mesh(geometry, veilMaterial(fraction));
     mesh.visible = false; mesh.frustumCulled = false; mesh.renderOrder = 3 + fraction; group.add(mesh); return { mesh, fraction };
   });
@@ -138,10 +139,10 @@ function applySample(value) {
   const field = surface.body.geometry.attributes.lightField.array;
   for (let i = 0; i < value.z.length; i++) {
     field[i*3] = value.retained[i];
-    // Deposition joins the persistent amber at completion instead of flashing
-    // off. This late blend separates the growing edge from its surviving skin.
-    field[i*3+1] = value.deposited[i] * (1 - value.eased);
-    field[i*3+2] = value.retreatGap[i];
+    // Sustained, sign-specific accents follow the actual local change. They
+    // settle into the unchanged material, independently of the delayed skin.
+    field[i*3+1] = value.gain[i] * value.activity;
+    field[i*3+2] = value.loss[i] * value.activity;
   }
   if (surface.index !== value.indices) { surface.body.geometry.setIndex(new THREE.BufferAttribute(value.indices,1)); surface.index = value.indices; }
   updateGeometry(surface.body.geometry, value.positions, field);
@@ -150,7 +151,7 @@ function applySample(value) {
     const fields = mesh.geometry.attributes.lightField.array;
     for (let i=0;i<value.z.length;i++) {
       positions[i*3]=value.positions[i*3]; positions[i*3+1]=value.positions[i*3+1];
-      positions[i*3+2]=value.z[i]+value.retreatGap[i]*fraction+.006;
+      positions[i*3+2]=value.z[i]+value.retreatGap[i]*fraction;
       fields[i*3+2]=value.retreatGap[i];
     }
     mesh.geometry.attributes.position.needsUpdate = true; mesh.geometry.attributes.lightField.needsUpdate = true;
@@ -174,7 +175,7 @@ function createBloom() {
   const glowScene = new THREE.Scene(); glowScene.background=new THREE.Color(0);
   const glowMaterial = new THREE.ShaderMaterial({uniforms:{uTrace:traceUniform},side:THREE.DoubleSide,toneMapped:false,
     vertexShader:`${vertexData}\nvoid main(){vLight=lightField;vRelief=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader:'varying vec3 vLight; varying vec3 vRelief; uniform float uTrace; void main(){float m=(1.-exp(-max(0.,vLight.x)/.20))*uTrace;float r=(1.-exp(-max(0.,vLight.y)/.10))*uTrace;float d=abs(fract(vRelief.z/.055+.5)-.5);float line=1.-smoothstep(.045,.045+max(fwidth(vRelief.z/.055)*.65,.025),d);gl_FragColor=vec4(vec3(1.,.43,.10)*(m*.15+r*.45)*line,1.);}' });
+    fragmentShader:'varying vec3 vLight; varying vec3 vRelief; uniform float uTrace; void main(){float m=(1.-exp(-max(0.,vLight.x)/.20))*uTrace;float r=(1.-exp(-max(0.,vLight.y)/.035))*uTrace;float d=abs(fract(vRelief.z/.055+.5)-.5);float line=1.-smoothstep(.045,.045+max(fwidth(vRelief.z/.055)*.65,.025),d);gl_FragColor=vec4(vec3(1.,.43,.10)*(m*.15+r*.65)*line,1.);}' });
   let glow;
   return {
     resize(width,height){size.set(Math.max(1,Math.round(width*.4)),Math.max(1,Math.round(height*.4))); targets.forEach(t=>t.setSize(size.x,size.y));},

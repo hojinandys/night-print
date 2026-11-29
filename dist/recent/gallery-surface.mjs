@@ -85,6 +85,8 @@ function buffer(out, key, size) {
  * Retained material is peeled from its upper surface, not faded by wall time.
  * The delayed retreat shell is an explicitly artistic trace between the old
  * and current surfaces, confined to losses; its gap/opacity vanish at t=0,1.
+ * Activity is a broad, smoothly settled emphasis for gain/loss lighting only;
+ * it cannot change the observed geometry or accumulate additional history.
  */
 export function sampleSurfaceMotion(motion, progress, out = {}) {
   if (!motion?.from || !motion?.to || !Number.isFinite(progress)) return null;
@@ -93,6 +95,7 @@ export function sampleSurfaceMotion(motion, progress, out = {}) {
   out.gain = motion.gain; out.loss = motion.loss; out.delta = motion.delta;
   if (!motion.compatible) {
     out.mode = 'crossfade'; out.fromOpacity = 1 - e; out.toOpacity = e;
+    out.activity = 0;
     // Remove stale reusable surface outputs so callers cannot accidentally
     // draw an invented interpolation after switching to incompatible coverage.
     out.positions = null; out.z = null; out.retained = null; out.retreatZ = null;
@@ -101,12 +104,13 @@ export function sampleSurfaceMotion(motion, progress, out = {}) {
     return out;
   }
   out.mode = 'surface'; out.fromOpacity = 1; out.toOpacity = 1;
+  out.activity = ease(clamp(t / .18)) * (1 - ease(clamp((t - .72) / .28)));
   out.observed = from.observed; out.indices = t === 1 ? to.indices : from.indices;
   const positions = buffer(out, 'positions', count * 3), z = buffer(out, 'z', count);
   const retained = buffer(out, 'retained', count), retreatZ = buffer(out, 'retreatZ', count);
   const retreatGap = buffer(out, 'retreatGap', count), retreatOpacity = buffer(out, 'retreatOpacity', count);
   const deposited = buffer(out, 'deposited', count), withdrawn = buffer(out, 'withdrawn', count);
-  const delayed = ease(clamp((t - .16) / .84));
+  const delayed = ease(clamp((t - .30) / .70));
   for (let i = 0; i < count; i++) {
     positions[i * 3] = from.positions[i * 3]; positions[i * 3 + 1] = from.positions[i * 3 + 1];
     if (!from.observed[i]) {
