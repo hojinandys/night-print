@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#080b10">
   <meta name="description" content="서울·부산·제주의 실제 야간광이 차오르는 표면과 걷히는 빛의 흔적으로 이어지는 데이터 아트, 밤의 지문.">
   <title>밤의 지문 — 겹쳐진 밤</title>
-  <link rel="stylesheet" href="./gallery.css?v=c2f7bdd87ec3">
+  <link rel="stylesheet" href="./gallery.css?v=92688f7889bc">
   <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
-  <script type="module" src="./gallery.js?v=e3cd8d10b23b"></script>
+  <script type="module" src="./gallery.js?v=ec4b26507bc3"></script>
 </head>
 <body class="gallery-page">
   <a class="skip-link" href="#gallery-controls">감상 조작으로 이동</a>
@@ -21,7 +21,7 @@
           <summary>작품에 관하여</summary>
           <div class="gallery-about-body">
             <p>같은 자리의 빛을 여러 해에 걸쳐 바라봅니다. 밝아지는 곳은 표면이 차오르고, 어두워지는 곳은 표면에 남아 있던 빛의 흔적이 걷힙니다.</p>
-            <p>실제 관측값을 같은 높이 규칙으로 옮겼습니다. 따뜻한 빛은 늘어나는 부분을, 차가운 빛은 줄어드는 부분을 따라갑니다. 이전에 늘어난 빛 중 남아 있는 구간은 옅은 흔적으로 이어집니다.</p>
+            <p>실제 관측값을 같은 높이 규칙으로 옮겼습니다. 선명한 금빛은 앞선 관측보다 밝아진 곳을, 푸른빛은 어두워진 곳을 나타냅니다. 관측에 도착하거나 멈춰도 비교 색은 남습니다. 기본 금속의 색과 조명은 증감을 뜻하지 않습니다. 이전에 늘어난 빛 중 남아 있는 구간은 옅은 흔적으로 이어집니다.</p>
             <p>표면의 높이는 땅이나 건물의 높이가 아닙니다. 검은 하부는 작품을 받치는 형태이며 관측값을 나타내지 않습니다. 흔적도 여러 해의 빛을 더한 값이 아닙니다. 원래 표면이 앞뒤 관측 높이 사이에서 움직이며, 흔적도 그 표면에 붙어 차고 걷힙니다. 중간 형상과 움직임의 순서는 감상을 위한 연출입니다.</p>
             <p>정확한 관측값·지도·출처와 해석의 범위는 기록에서 확인할 수 있습니다.</p>
             <a href="./records.html">관측 기록 읽기 ↗</a>
@@ -30,6 +30,21 @@
         <a id="gallery-records" href="./records.html?region=seoul">기록 ↗</a>
       </nav>
     </header>
+    <section class="gallery-reading" aria-label="지금 보는 변화">
+      <p id="gallery-reading-region" class="gallery-reading-region">서울</p>
+      <p id="gallery-reading-period" class="gallery-reading-period">2015</p>
+      <p id="gallery-reading-caption" class="gallery-reading-caption">첫 관측 · 이 장면에서 시작합니다</p>
+      <div id="gallery-reading-key" class="gallery-reading-key" hidden><span class="reading-gain">+ 빛 증가</span><span class="reading-loss">− 빛 감소</span></div>
+      <p id="gallery-reading-places" class="gallery-reading-places"></p>
+      <p class="gallery-height-key">높이로 빛의 세기를, 색으로 앞뒤의 변화를 봅니다.</p>
+    </section>
+    <aside id="gallery-locator" class="gallery-locator" aria-label="위치 안내" hidden>
+      <span class="gallery-north">북 ↑</span>
+      <svg id="gallery-map" viewBox="0 0 180 140" role="group"><path id="gallery-map-outline"/><g id="gallery-map-districts"></g><g id="gallery-map-labels"></g></svg>
+      <p id="gallery-location-caption">북쪽이 위입니다 · 구역을 눌러 위치를 찾아보세요</p>
+    </aside>
+    <svg id="gallery-leaders" class="gallery-leaders" aria-hidden="true"></svg>
+    <div id="gallery-markers" class="gallery-markers" aria-hidden="true"></div>
     <p id="gallery-status" class="gallery-status" role="status" aria-live="polite">빛의 표면을 불러오고 있습니다.</p>
     <p id="gallery-note" class="gallery-note">어떤 밤은 채워지고, 어떤 밤은 비워진다.</p>
     <noscript><p class="gallery-no-script">입체 작품을 보려면 JavaScript가 필요합니다. <a href="./records.html">관측 기록으로 이동</a></p></noscript>

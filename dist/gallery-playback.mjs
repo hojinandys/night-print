@@ -1,11 +1,12 @@
 // The clock moves between already observed surfaces. It neither creates a new
 // observation nor changes progress when the viewer pauses or changes speed.
-export function createGalleryPlayback(count, { hold = 1400, transition = 6000 } = {}) {
+export function createGalleryPlayback(count, { hold = 1400, firstHold = hold, transition = 6000 } = {}) {
   if (!Number.isSafeInteger(count) || count < 1) throw new TypeError('At least one observed frame is required');
   if (!Number.isFinite(hold) || hold < 0) throw new TypeError('Hold duration must be finite and nonnegative');
+  if (!Number.isFinite(firstHold) || firstHold < 0) throw new TypeError('First hold duration must be finite and nonnegative');
   if (!Number.isFinite(transition) || transition <= 0) throw new TypeError('Transition duration must be finite and positive');
   return {
-    count, holdMs: hold, transitionMs: transition,
+    count, holdMs: hold, firstHoldMs: firstHold, transitionMs: transition,
     index: 0, progress: 0, phase: count === 1 ? 'complete' : 'hold',
     playing: count > 1, elapsed: 0,
   };
@@ -21,7 +22,9 @@ export function tickGalleryPlayback(state, dt, speed = 1) {
   // Carry excess time through phase boundaries. The finite observed sequence
   // ends at its last frame and never silently wraps back to the first.
   while (state.phase !== 'complete') {
-    const duration = state.phase === 'hold' ? state.holdMs : state.transitionMs;
+    const duration = state.phase === 'hold'
+      ? (state.index === 0 ? state.firstHoldMs : state.holdMs)
+      : state.transitionMs;
     const available = Math.max(0, duration - state.elapsed);
     if (remaining < available) {
       state.elapsed += remaining;

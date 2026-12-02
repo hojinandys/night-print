@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { createSurfaceSequence, sampleSurfaceMotion } from '../dist/gallery-surface.mjs';
 import { createGalleryPlayback, tickGalleryPlayback, toggleGalleryPlayback } from '../dist/gallery-playback.mjs';
+import { adjacentReading, districtReadings } from '../dist/gallery-reading.mjs';
 
 const source = readFileSync(new URL('../dist/gallery.js', import.meta.url), 'utf8');
 function fn(name) {
@@ -63,13 +64,13 @@ function harness(packetOverride = ordinaryPacket) {
   const context = vm.createContext({
     $, status: $('gallery-status'), manifest, regionButtons, actions, reduced, renderer, canvas: renderer.domElement,
     names: { seoul: '서울', busan: '부산', jeju: '제주' },
-    sculpture: null, surface: null, sequence: null, observations: null, player: null, currentRegion: undefined,
+    readings: [], districtPairs: [], sculpture: null, surface: null, sequence: null, observations: null, player: null, currentRegion: undefined,
     generation: 0, contextLost: false, dirty: false, previousTime: null, traces: true, speed: 1, lastSample: '', sample: {}, traceBlend: 1,
     traceUniform: { value: 1 }, vertexData: '', attachedTraceShader: '', document,
     home: null, scene: new Group(), controls: { enableDamping: true, update() {} },
     bloom: { bind() {}, render() { draws.push(true); } },
-    resetView() {}, console: { error(...args) { errors.push(args); } }, packet: packetOverride,
-    createSurfaceSequence, sampleSurfaceMotion, createGalleryPlayback, tickGalleryPlayback, toggleGalleryPlayback,
+    resetView() {}, setupGuide() {}, positionGuide() {}, syncLocationReading() {}, updateGuideSurface() {}, console: { error(...args) { errors.push(args); } }, packet: packetOverride,
+    createSurfaceSequence, sampleSurfaceMotion, createGalleryPlayback, tickGalleryPlayback, toggleGalleryPlayback, adjacentReading, districtReadings,
     THREE: {
       Group, BufferGeometry: Geometry, BufferAttribute: class { constructor(array, itemSize) { this.array = array; this.itemSize = itemSize; } setUsage() { return this; } },
       Mesh, MeshStandardMaterial: Material, ShaderMaterial: Material,
@@ -83,7 +84,7 @@ function harness(packetOverride = ordinaryPacket) {
       },
     },
   });
-  vm.runInContext(['dispose', 'meshGeometry', 'surfaceMaterial', 'createSurface', 'updateGeometry', 'setSurface', 'clearCrossfade', 'applySample', 'label', 'syncPlayback', 'renderPlayback', 'loadRegion'].map(fn).join('\n'), context);
+  vm.runInContext(['dispose', 'meshGeometry', 'surfaceMaterial', 'createSurface', 'updateGeometry', 'setReading', 'setSurface', 'clearCrossfade', 'applySample', 'label', 'syncPlayback', 'renderPlayback', 'loadRegion'].map(fn).join('\n'), context);
   const clickStart = source.indexOf("$('gallery-reset').addEventListener");
   const clickEnd = source.indexOf('regionButtons.forEach(button=>button.addEventListener', clickStart);
   assert.ok(clickEnd > clickStart);
@@ -98,6 +99,8 @@ function harness(packetOverride = ordinaryPacket) {
   return { context, $, resources, errors, renderer, reduced, regionButtons, actions, draws };
 }
 const positions = h => Array.from(h.context.surface.body.geometry.attributes.position.array);
+const changes = h => Array.from(h.context.surface.body.geometry.attributes.changeField.array);
+const packedChanges = motion => Array.from(motion.gain).flatMap((gain, i) => [gain, motion.loss[i]]);
 function advance(h, from, to, step = 100) { for (let t = from; t <= to; t += step) h.renderer.loop(t); }
 
 test('a late region result cannot replace the newer surface, active observation or record link', async () => {
@@ -119,7 +122,7 @@ test('a late region result cannot replace the newer surface, active observation 
 test('invalid new observations retain the existing surface, playback and usable controls', async () => {
   const h = harness(async url => url === 'busan/2016' ? { z: new Float32Array([NaN]) } : ordinaryPacket(url));
   await h.context.loadRegion('seoul');
-  advance(h, 0, 2000);
+  advance(h, 0, 4600);
   const original = h.context.sculpture, player = h.context.player, previous = positions(h), count = h.resources.length;
   await h.context.loadRegion('busan');
   assert.equal(h.context.sculpture, original);
@@ -150,11 +153,11 @@ test('context loss invalidates an outstanding load and cannot re-enable dead ren
 
 test('pause and speed selection retain the exact partial surface until playback resumes', async () => {
   const h = harness(); await h.context.loadRegion('seoul');
-  advance(h, 0, 3400);
+  advance(h, 0, 6000);
   h.$('gallery-replay').click();
   const paused = positions(h), elapsed = h.context.player.elapsed;
   h.$('gallery-speed').value = '.5'; h.$('gallery-speed').handlers.change();
-  advance(h, 3500, 4500);
+  advance(h, 6100, 7100);
   assert.deepEqual(positions(h), paused);
   assert.equal(h.context.player.elapsed, elapsed);
   assert.equal(h.context.player.playing, false);
@@ -173,7 +176,7 @@ test('one observed body carries moving material and retreating memory without fl
     z: new Float32Array(values[Number(url.split('/').at(-1))]),
   });
   await h.context.loadRegion('seoul');
-  advance(h, 0, 11800);
+  advance(h, 0, 15400);
   assert.equal(h.context.player.index, 1); assert.equal(h.context.player.progress, .5);
   const { surface, sequence } = h.context, expected = sampleSurfaceMotion(sequence.motions[1], .5);
   const attributes = surface.body.geometry.attributes, field = attributes.lightField.array;
@@ -197,12 +200,12 @@ test('one observed body carries moving material and retreating memory without fl
   }
   const capture = () => ({
     position: Array.from(attributes.position.array), light: Array.from(attributes.lightField.array),
-    material: Array.from(attributes.materialHeight.array), meshes: surface.group.children.length,
+    material: Array.from(attributes.materialHeight.array), changes: Array.from(attributes.changeField.array), meshes: surface.group.children.length,
   });
   h.$('gallery-replay').click();
   const paused = capture();
   h.$('gallery-speed').value = '.5'; h.$('gallery-speed').handlers.change();
-  advance(h, 11900, 15000);
+  advance(h, 15500, 18600);
   assert.deepEqual(capture(), paused, 'Pause and speed selection preserve the body, all light fields and material coordinates');
   h.$('gallery-speed').value = '1'; h.$('gallery-speed').handlers.change();
   h.$('gallery-replay').click(); h.renderer.loop(20000);
@@ -220,7 +223,7 @@ test('one observed body carries moving material and retreating memory without fl
 });
 
 test('a hidden tab does not consume observation time or jump when it becomes visible', async () => {
-  const h = harness(); await h.context.loadRegion('seoul'); advance(h, 0, 2200);
+  const h = harness(); await h.context.loadRegion('seoul'); advance(h, 0, 4800);
   const previous = positions(h), elapsed = h.context.player.elapsed;
   h.context.document.hidden = true; h.context.document.handlers.visibilitychange();
   assert.equal(h.context.player.elapsed, elapsed);
@@ -233,7 +236,7 @@ test('a hidden tab does not consume observation time or jump when it becomes vis
 });
 
 test('reduced motion settles on an exact observation and advances only on explicit clicks', async () => {
-  const h = harness(); await h.context.loadRegion('seoul'); advance(h, 0, 3000);
+  const h = harness(); await h.context.loadRegion('seoul'); advance(h, 0, 5600);
   assert.equal(h.context.player.phase, 'transition');
   h.reduced.matches = true; h.reduced.handlers.change();
   assert.equal(h.context.player.playing, false);
@@ -243,18 +246,101 @@ test('reduced motion settles on an exact observation and advances only on explic
   assert.equal(h.context.player.index, 1);
   const exact = Array.from(h.context.sequence.snapshots[1].positions);
   assert.deepEqual(positions(h), exact);
-  advance(h, 3100, 3500);
-  h.$('gallery-fold').click(); h.renderer.loop(3600);
+  advance(h, 5700, 6100);
+  h.$('gallery-fold').click(); h.renderer.loop(6200);
   assert.deepEqual(positions(h), exact, 'Hiding a trace never changes the observed surface');
   assert.equal(h.context.traceUniform.value, 0);
   assert.equal(h.$('gallery-fold').attrs['aria-pressed'], 'false');
-  h.$('gallery-fold').click(); h.renderer.loop(3700);
+  h.$('gallery-fold').click(); h.renderer.loop(6300);
   assert.equal(h.context.traceUniform.value, 1);
   assert.equal(h.context.player.index, 1);
   assert.match(h.$('gallery-status').textContent, /동작 줄이기/);
   h.$('gallery-replay').click();
   assert.equal(h.context.player.index, 2);
   assert.equal(h.$('gallery-replay').textContent, '처음 관측');
+});
+
+test('adjacent change remains readable after arrival and while paused or traces are hidden', async () => {
+  const values = { 2015: [1,2,1,1.5], 2016: [1.2,1.7,1,1.5], 2017: [1.1,1.9,1,1.5] };
+  const h = harness(async url => url.endsWith('/static') ? base : {
+    z: new Float32Array(values[Number(url.split('/').at(-1))]),
+  });
+  await h.context.loadRegion('seoul');
+  assert.equal(h.context.player.firstHoldMs, 4000);
+  assert.equal(h.context.player.holdMs, 2400);
+  assert.ok(changes(h).every(value => value === 0), 'The initial observation has no invented comparison');
+  assert.equal(h.renderer.domElement.dataset.changeBasis, 'none');
+  assert.equal(h.$('gallery-reading-period').textContent, '2015');
+  assert.equal(h.$('gallery-reading-key').hidden, true);
+  advance(h, 0, 10000);
+  assert.deepEqual([h.context.player.index, h.context.player.phase], [1, 'hold']);
+  const firstPair = changes(h);
+  assert.deepEqual(firstPair, packedChanges(h.context.sequence.motions[0]));
+  assert.ok(firstPair[0] > 0 && firstPair[3] > 0, 'Both gain and loss survive the transition endpoint');
+  assert.equal(h.renderer.domElement.dataset.changeBasis, '2015/2016');
+  assert.equal(h.$('gallery-reading-period').textContent, '2015 → 2016');
+  assert.match(h.$('gallery-reading-caption').textContent, /앞선 관측과 비교/);
+  assert.equal(h.$('gallery-reading-key').hidden, false);
+  h.$('gallery-replay').click();
+  h.$('gallery-fold').click();
+  advance(h, 10100, 11200);
+  assert.deepEqual(changes(h), firstPair, 'Folding historical traces cannot hide the independently encoded adjacent change');
+  assert.ok(h.context.traceUniform.value < .01);
+  assert.equal(h.context.player.elapsed, 0);
+  assert.equal(h.renderer.domElement.dataset.changeBasis, '2015/2016');
+  h.$('gallery-replay').click(); h.renderer.loop(12000);
+  advance(h, 12100, 14400);
+  assert.deepEqual([h.context.player.index, h.context.player.phase], [1, 'transition']);
+  assert.deepEqual(changes(h), packedChanges(h.context.sequence.motions[1]));
+  assert.ok(changes(h)[1] > 0 && changes(h)[2] > 0, 'The next pair reverses signs in this fixture');
+  assert.equal(h.renderer.domElement.dataset.changeBasis, '2016/2017');
+  assert.equal(h.$('gallery-reading-period').textContent, '2016 → 2017');
+  advance(h, 14500, 20400);
+  assert.equal(h.context.player.phase, 'complete');
+  assert.deepEqual(changes(h), packedChanges(h.context.sequence.motions[1]));
+  h.$('gallery-replay').click();
+  assert.ok(changes(h).every(value => value === 0), 'Replay resets the comparison along with the first observation');
+  assert.equal(h.renderer.domElement.dataset.changeBasis, 'none');
+});
+
+test('changed observation coverage clears prior comparison from both crossfade surfaces', async () => {
+  const h = harness(async url => {
+    const result = await ordinaryPacket(url);
+    return url.endsWith('/2017') ? { ...result, triangles: new Uint32Array([0,1,2]) } : result;
+  });
+  await h.context.loadRegion('seoul');
+  advance(h, 0, 10000);
+  assert.ok(changes(h).some(value => value > 0));
+  advance(h, 10100, 15400);
+  assert.equal(h.context.player.phase, 'transition');
+  assert.ok(h.context.surface.crossfade);
+  assert.ok(changes(h).every(value => value === 0), 'An incompatible pair cannot retain the preceding pair\'s colors');
+  assert.ok(Array.from(h.context.surface.crossfade.userData.body.geometry.attributes.changeField.array).every(value => value === 0));
+  assert.equal(h.renderer.domElement.dataset.changeBasis, 'none');
+  assert.equal(h.$('gallery-reading-key').hidden, true);
+  assert.doesNotMatch(h.$('gallery-reading-caption').textContent, /첫 관측/);
+  advance(h, 15500, 18400);
+  assert.equal(h.context.player.phase, 'complete');
+  assert.ok(changes(h).every(value => value === 0));
+  assert.equal(h.renderer.domElement.dataset.changeBasis, 'none');
+});
+
+test('region replacement clears the old comparison and labels before its new first observation', async () => {
+  const h = harness(); await h.context.loadRegion('seoul'); advance(h, 0, 10000);
+  const old = h.context.surface;
+  assert.equal(h.renderer.domElement.dataset.changeBasis, '2015/2016');
+  assert.ok(changes(h).some(value => value > 0));
+  await h.context.loadRegion('busan');
+  assert.equal(h.context.currentRegion, 'busan');
+  assert.equal(h.context.player.index, 0);
+  assert.equal(h.context.player.elapsed, 0);
+  assert.ok(changes(h).every(value => value === 0));
+  assert.equal(h.$('gallery-reading-region').textContent, '부산');
+  assert.equal(h.$('gallery-reading-period').textContent, '2015');
+  assert.equal(h.renderer.domElement.dataset.changeBasis, 'none');
+  assert.equal(old.body.geometry.disposed, true);
+  assert.equal(old.body.material.disposed, true);
+  assert.equal(h.context.scene.children.length, 1);
 });
 
 
@@ -278,7 +364,7 @@ test('the original plinth frames the artwork without modifying observations and 
   assert.equal(visible.group.position.y, -1, 'Framing includes the wider foundation, rather than only the observed grid');
   const minBaseZ = Math.min(...original.filter((_, i) => i % 3 === 2)) * plinth.scale.z;
   assert.equal(h.context.home.center.z, (minBaseZ + 2) / 2 + visible.group.position.z);
-  advance(h, 0, 3400);
+  advance(h, 0, 6000);
   assert.deepEqual(Array.from(plinth.geometry.attributes.position.array), original, 'Light motion cannot deform the foundation');
   assert.deepEqual(Array.from(foundation.base_positions), original, 'Source geometry remains unchanged');
   await h.context.loadRegion('busan');

@@ -3,7 +3,9 @@ import { OrbitControls } from './vendor/OrbitControls.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
 import { packet, charcoalGround } from './viewer3d.js?v=258a8cfa4d64';
 import { createSurfaceSequence, sampleSurfaceMotion } from './gallery-surface.mjs?v=379f1fcb43df';
-import { createGalleryPlayback, tickGalleryPlayback, toggleGalleryPlayback } from './gallery-playback.mjs?v=58d27be5ecf2';
+import { adjacentReading, locationGuide, districtReadings, strongestDistricts } from './gallery-reading.mjs?v=d53145ee4a31';
+import { prepareDistrictBoundaries, updateDistrictBoundaries } from './gallery-boundaries.mjs?v=ac4d01fa582b';
+import { createGalleryPlayback, tickGalleryPlayback, toggleGalleryPlayback } from './gallery-playback.mjs?v=494cb6c0f330';
 
 // The artwork moves the original observed surface. History is surviving
 // display-height gain, not a stack of radiance sums or metal contour wires.
@@ -15,6 +17,8 @@ const actions = [$('gallery-replay'), $('gallery-fold'), $('gallery-reset'), $('
 const names = { seoul: '서울', busan: '부산', jeju: '제주' };
 let manifest, currentRegion, generation = 0, sculpture, surface, sequence, observations, player;
 let renderer, scene, camera, controls, home, bloom, previousTime = null, dirty = true, contextLost = false;
+let guide = null, markers = [], guideCameraPoint, readings = [];
+let guideRegion, guideInteraction, districtPairs = [], guidePairKey = null, pinnedDistrict = null, guidePaths = new Map(), districtLines = [], preparedBoundaries = null;
 let traces = true, speed = 1, lastSample = '', sample = {}, traceBlend = 1;
 const traceUniform = { value: 1 };
 actions.forEach(button => { button.disabled = true; });
@@ -30,10 +34,11 @@ function meshGeometry(snapshot) {
   geometry.setIndex(new THREE.BufferAttribute(snapshot.indices, 1));
   geometry.setAttribute('lightField', new THREE.BufferAttribute(new Float32Array(snapshot.z.length * 3), 3).setUsage(THREE.DynamicDrawUsage));
   geometry.setAttribute('materialHeight', new THREE.BufferAttribute(snapshot.z.slice(), 1).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute('changeField', new THREE.BufferAttribute(new Float32Array(snapshot.z.length * 2), 2).setUsage(THREE.DynamicDrawUsage));
   geometry.computeVertexNormals(); geometry.computeBoundingSphere();
   return geometry;
 }
-const vertexData = `varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; attribute vec3 lightField; attribute float materialHeight;`;
+const vertexData = `varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; varying vec2 vChange; attribute vec2 changeField; attribute vec3 lightField; attribute float materialHeight;`;
 const attachedTraceShader = `
   float traceHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
   float traceNoise(vec2 p){
@@ -53,10 +58,13 @@ function surfaceMaterial() {
   material.onBeforeCompile = shader => {
     shader.uniforms.uTrace = traceUniform;
     shader.vertexShader = vertexData + '\n' + shader.vertexShader;
-    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLight = lightField; vRelief = position; vMaterialHeight = materialHeight;');
-    shader.fragmentShader = `varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; uniform float uTrace;\n${attachedTraceShader}\n` + shader.fragmentShader;
+    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLight = lightField; vRelief = position; vMaterialHeight = materialHeight; vChange = changeField;');
+    shader.fragmentShader = `varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; varying vec2 vChange; uniform float uTrace;\n${attachedTraceShader}\n` + shader.fragmentShader;
     shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
+      vec2 change = 1.0 - exp(-max(vChange,vec2(0.0)) / .055);
+      float gaining = change.x, losing = change.y;
+      float changed = max(gaining, losing);
       float memory = survivingCoat(vLight.x,vRelief.xy) * uTrace;
       float rise = (1.0 - exp(-max(0.0,vLight.y) / .035)) * uTrace * .20;
       float coverage=1.-exp(-max(0.,vLight.x)/.12);
@@ -69,18 +77,22 @@ function surfaceMaterial() {
       diffuseColor.rgb *= .86 + grain * .19;
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.07,.036,.011), memory*.18 + rise*.10);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.020,.042,.065), retreat*.32);
-      diffuseColor.rgb += engraving * vec3(.11,.058,.018) * (.6 + memory*.35);
+      diffuseColor.rgb += engraving * vec3(.11,.058,.018) * (.42 + memory*.12);
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.26,.10,.018),gaining*.72);
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.018,.11,.22),losing*.82);
     `);
     shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
       #include <emissivemap_fragment>
       totalEmissiveRadiance += vec3(.8,.29,.035) * memory * .06;
       totalEmissiveRadiance += vec3(1.8,.73,.11) * rise * .11;
       totalEmissiveRadiance += vec3(.055,.13,.18) * retreat * .12;
-      vec3 engravedLight = mix(vec3(.80,.45,.13), vec3(.10,.46,.76), retreat*.92);
-      totalEmissiveRadiance += engraving * engravedLight * (.52 + memory*.42 + rise*1.70);
+      totalEmissiveRadiance += vec3(1.,.36,.035)*gaining*.24 + vec3(.025,.33,.85)*losing*.29;
+      vec3 engravedLight = mix(vec3(.30,.33,.37),vec3(1.,.55,.10),gaining);
+      engravedLight = mix(engravedLight,vec3(.10,.64,1.),losing);
+      totalEmissiveRadiance += engraving * engravedLight * (.27 + memory*.16 + changed*.35 + rise*.35);
     `);
   };
-  material.customProgramCacheKey = () => 'night-print-attached-surface-1';
+  material.customProgramCacheKey = () => 'night-print-readable-geography-2';
   return material;
 }
 function createSurface(snapshot, base) {
@@ -104,6 +116,13 @@ function updateGeometry(geometry, values, field, materialHeight, normals = true)
   geometry.attributes.lightField.array.set(field); geometry.attributes.lightField.needsUpdate = true;
   geometry.attributes.materialHeight.array.set(materialHeight); geometry.attributes.materialHeight.needsUpdate = true;
   if (normals) geometry.computeVertexNormals();
+}
+function setReading(motion) {
+  const values = surface.body.geometry.attributes.changeField.array;
+  for(let i=0;i<values.length/2;i++) {
+    values[i*2]=motion?.gain[i]||0; values[i*2+1]=motion?.loss[i]||0;
+  }
+  surface.body.geometry.attributes.changeField.needsUpdate=true;
 }
 function setSurface(snapshot) {
   const field = surface.body.geometry.attributes.lightField.array;
@@ -155,8 +174,8 @@ function createBloom() {
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2,2),blur); quadScene.add(quad);
   const glowScene = new THREE.Scene(); glowScene.background=new THREE.Color(0);
   const glowMaterial = new THREE.ShaderMaterial({uniforms:{uTrace:traceUniform},side:THREE.DoubleSide,toneMapped:false,
-    vertexShader:`${vertexData}\nvoid main(){vLight=lightField;vRelief=position;vMaterialHeight=materialHeight;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader:`varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; uniform float uTrace; ${attachedTraceShader} void main(){float m=survivingCoat(vLight.x,vRelief.xy)*uTrace;float r=(1.-exp(-max(0.,vLight.y)/.035))*uTrace;float d=abs(fract(vMaterialHeight/.055+.5)-.5);float line=1.-smoothstep(.045,.045+max(fwidth(vMaterialHeight/.055)*.65,.025),d);gl_FragColor=vec4(vec3(1.,.43,.10)*(m*.15+r*.13)*line,1.);}` });
+    vertexShader:`${vertexData}\nvoid main(){vLight=lightField;vRelief=position;vMaterialHeight=materialHeight;vChange=changeField;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    fragmentShader:`varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; varying vec2 vChange; uniform float uTrace; ${attachedTraceShader} void main(){float m=survivingCoat(vLight.x,vRelief.xy)*uTrace;float r=(1.-exp(-max(0.,vLight.y)/.035))*uTrace;float d=abs(fract(vMaterialHeight/.055+.5)-.5);float line=1.-smoothstep(.045,.045+max(fwidth(vMaterialHeight/.055)*.65,.025),d);gl_FragColor=vec4(vec3(1.,.43,.10)*(m*.15+r*.13)*line,1.);}` });
   let glow;
   return {
     resize(width,height){size.set(Math.max(1,Math.round(width*.4)),Math.max(1,Math.round(height*.4))); targets.forEach(t=>t.setSize(size.x,size.y));},
@@ -205,7 +224,7 @@ function setup() {
     offset.clampLength(controls.minDistance,controls.maxDistance);camera.position.copy(controls.target).add(offset);controls.update();dirty=true;
   });
   canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();contextLost=true;generation++;regionButtons.forEach(b=>{b.disabled=true;});actions.forEach(b=>{b.disabled=true;});status.textContent='작품 화면을 다시 열어 주세요. 관측 자료는 기록에서 볼 수 있습니다.';renderer.setAnimationLoop(null);});
-  reduced.addEventListener('change',()=>{controls.enableDamping=!reduced.matches;if(reduced.matches&&player){player.playing=false;player.phase=player.index===sequence.snapshots.length-1?'complete':'hold';player.progress=0;player.elapsed=0;setSurface(sequence.snapshots[player.index]);syncPlayback();}dirty=true;});
+  reduced.addEventListener('change',()=>{controls.enableDamping=!reduced.matches;if(reduced.matches&&player){player.playing=false;player.phase=player.index===sequence.snapshots.length-1?'complete':'hold';player.progress=0;player.elapsed=0;setSurface(sequence.snapshots[player.index]);setReading(readings[player.phase==='transition'?player.index:player.index-1]||null);updateGuideSurface();syncPlayback();}dirty=true;});
   document.addEventListener('visibilitychange',()=>{previousTime=null;});
   renderer.setAnimationLoop(time=>{
     if(document.hidden){previousTime=null;return;}
@@ -213,14 +232,107 @@ function setup() {
     if(player?.playing){tickGalleryPlayback(player,Math.min(dt,100),speed);renderPlayback();}
     const target=traces?1:0;
     if(Math.abs(traceBlend-target)>.001){traceBlend=reduced.matches?target:traceBlend+(target-traceBlend)*(1-Math.exp(-Math.min(dt,100)/180));traceUniform.value=traceBlend;dirty=true;}
-    controls.update();if(dirty){bloom.render();dirty=false;}
+    controls.update();if(dirty){bloom.render();positionGuide();dirty=false;}
   });
+}
+function setupGuide(base, selected, interaction) {
+  guide=locationGuide(base,selected.webgl.district_anchors||[],selected.id);
+  guideRegion=selected;guideInteraction=interaction;guidePairKey=null;pinnedDistrict=null;
+  markers=[];guidePaths=new Map();districtLines=[];preparedBoundaries=null;
+  $('gallery-markers').replaceChildren();$('gallery-leaders').replaceChildren();$('gallery-map-labels').replaceChildren();$('gallery-map-districts').replaceChildren();
+  $('gallery-locator').hidden=!guide;
+  if(!guide)return;
+  $('gallery-map-outline').setAttribute('d',guide.path);
+  $('gallery-map').setAttribute('viewBox',guide.viewBox);
+  $('gallery-map').setAttribute('aria-label',`${names[selected.id]} 구역 지도, 위쪽이 북쪽. 구역을 누르면 작품의 같은 위치에 이름과 평균 변화가 표시됩니다.`);
+  const mapPoint=(x,y)=>[x*guide.scale+guide.offsetX,guide.offsetY-y*guide.scale];
+  for(const district of interaction?.districts||[]){
+    const parts=[];
+    for(const polygon of district.polygons||[])for(const ring of [polygon.outer,...(polygon.holes||[])]){
+      if(!ring?.length)continue;
+      parts.push(ring.map(([x,y],i)=>`${i?'L':'M'}${mapPoint(x,y).join(' ')}`).join(' ')+'Z');
+    }
+    const node=document.createElementNS('http://www.w3.org/2000/svg','path');
+    node.setAttribute('d',parts.join(' '));node.setAttribute('class','guide-district');node.setAttribute('fill-rule','evenodd');
+    node.setAttribute('tabindex','0');node.setAttribute('role','button');node.setAttribute('aria-label',`${district.name} 위치와 평균 변화 보기`);
+    const title=document.createElementNS('http://www.w3.org/2000/svg','title');title.textContent=district.name;node.append(title);
+    const select=()=>{pinnedDistrict=String(district.id);guidePairKey=null;syncLocationReading(readings[player.phase==='transition'?player.index:player.index-1]||null);dirty=true;};
+    node.addEventListener('click',select);node.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();select();}});
+    $('gallery-map-districts').append(node);guidePaths.set(String(district.id),node);
+  }
+  const first=sequence.snapshots[0];
+  const commonTopology=sequence.snapshots.every(snapshot=>snapshot.indices.length===first.indices.length&&snapshot.indices.every((value,i)=>value===first.indices[i]));
+  preparedBoundaries=commonTopology?prepareDistrictBoundaries(base,first,interaction):null;
+  for(const district of preparedBoundaries?.districts||[]){
+    const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(district.positions,3).setUsage(THREE.DynamicDrawUsage));
+    const material=new THREE.LineBasicMaterial({color:0xd3dce1,transparent:true,opacity:.23,depthWrite:false,toneMapped:false});
+    const line=new THREE.LineSegments(geometry,material);line.frustumCulled=false;line.renderOrder=3;sculpture.add(line);districtLines.push({id:String(district.id),line});
+  }
+  guideCameraPoint=new THREE.Vector3();
+}
+function syncLocationReading(reading){
+  if(!guide||!guideRegion)return;
+  const key=`${reading?.from.index??'none'}/${pinnedDistrict}`;if(guidePairKey===key)return;guidePairKey=key;
+  const entries=reading?districtPairs[reading.from.index]||[]:[],strong=strongestDistricts(entries);
+  const highlighted=new Map(strong.map(entry=>[entry.id,entry]));
+  if(pinnedDistrict){const selected=entries.find(entry=>entry.id===pinnedDistrict);if(selected)highlighted.set(selected.id,selected);}
+  const allAnchors=guideRegion.webgl.district_anchors||[];
+  const anchorIds=[...new Set([...highlighted.keys(),...(pinnedDistrict?[pinnedDistrict]:[]),...guide.anchors.map(anchor=>String(anchor.id))])];
+  markers=[];$('gallery-markers').replaceChildren();$('gallery-leaders').replaceChildren();$('gallery-map-labels').replaceChildren();
+  for(const id of anchorIds){
+    const anchor=allAnchors.find(item=>String(item.id)===id);if(!anchor)continue;
+    const entry=entries.find(item=>item.id===id),direction=entry?.delta>0?'gain':entry?.delta<0?'loss':'neutral';
+    const node=document.createElement('div');node.className=`gallery-marker ${entry?'is-reading':''} marker-${direction}`;
+    const name=document.createElement('span');name.textContent=anchor.name;node.append(name);
+    if(entry){const detail=document.createElement('small');detail.textContent=`구역 평균 ${entry.delta>0?'↑ 증가':entry.delta<0?'↓ 감소':'변화 없음'}`;node.append(detail);}
+    $('gallery-markers').append(node);
+    const mapLabel=document.createElementNS('http://www.w3.org/2000/svg','text');
+    const x=anchor.xyz[0]*guide.scale+guide.offsetX,y=guide.offsetY-anchor.xyz[1]*guide.scale;
+    mapLabel.setAttribute('x',x);mapLabel.setAttribute('y',y);mapLabel.setAttribute('class',`guide-name ${entry?'map-'+direction:''}`);mapLabel.textContent=anchor.name;$('gallery-map-labels').append(mapLabel);
+    let nearest=-1,distance=Infinity;const snapshot=sequence.snapshots[0];
+    for(let i=0;i<snapshot.z.length;i++)if(snapshot.observed[i]){const d=(snapshot.positions[i*3]-anchor.xyz[0])**2+(snapshot.positions[i*3+1]-anchor.xyz[1])**2;if(d<distance){distance=d;nearest=i;}}
+    const leader=document.createElementNS('http://www.w3.org/2000/svg','line');leader.setAttribute('class',`leader-${direction}`);$('gallery-leaders').append(leader);
+    markers.push({node,anchor,nearest,leader,priority:id===pinnedDistrict?4:highlighted.has(id)?3:0});
+  }
+  for(const [id,node] of guidePaths){const entry=highlighted.get(id);node.setAttribute('class',`guide-district${entry?entry.delta>0?' map-gain':' map-loss':''}${id===pinnedDistrict?' is-pinned':''}`);node.setAttribute('aria-pressed',String(id===pinnedDistrict));}
+  for(const {id,line} of districtLines){const entry=highlighted.get(id);line.material.color.set(entry?entry.delta>0?0xffcf70:0x78cbff:0xb0c2cd);line.material.opacity=entry ? .95 : .23;}
+  $('gallery-location-caption').textContent=reading?'표면 색은 지점별 변화 · 이름표는 구역 평균':'북쪽이 위입니다 · 구역을 눌러 위치를 찾아보세요';
+  $('gallery-reading-places').textContent=strong.map(entry=>`${entry.name} 평균 ${entry.delta>0?'↑ 증가':'↓ 감소'}`).join(' · ');
+}
+function positionGuide(){
+  if(!guide||!surface||!sculpture)return;
+  const {width,height}=host.getBoundingClientRect(),positions=surface.body.geometry.attributes.position.array;
+  const placed=[];
+  for(const {node,anchor,nearest,leader,priority} of [...markers].sort((a,b)=>b.priority-a.priority)){
+    const z=nearest>=0?positions[nearest*3+2]:0;
+    guideCameraPoint.set(anchor.xyz[0],anchor.xyz[1],z+.20).add(sculpture.position).project(camera);
+    const anchorX=(guideCameraPoint.x+1)*width/2+host.offsetLeft,anchorY=(1-guideCameraPoint.y)*height/2;
+    node.hidden=false;const w=node.offsetWidth||100,h=node.offsetHeight||28;
+    const x=Math.max(w/2+10,Math.min(width+host.offsetLeft-w/2-10,anchorX));
+    const topLimit=width<760?280:150;
+    const candidates=[0,-h-8,h+8,-2*h-16,2*h+16].map(shift=>Math.max(topLimit+h,Math.min(height-45,anchorY+shift)));
+    let chosen=null;
+    for(const y of candidates){const rect={left:x-w/2,right:x+w/2,top:y-h,bottom:y};if(!placed.some(r=>rect.left<r.right+5&&rect.right>r.left-5&&rect.top<r.bottom+5&&rect.bottom>r.top-5)){chosen={y,rect};break;}}
+    node.hidden=guideCameraPoint.z< -1||guideCameraPoint.z>1||anchorX<0||anchorX>width||anchorY<0||anchorY>height||!chosen;
+    leader.style.display=node.hidden?'none':'';
+    if(node.hidden)continue;
+    node.style.transform=`translate(${x}px,${chosen.y}px) translate(-50%,-100%)`;placed.push(chosen.rect);
+    leader.setAttribute('x1',anchorX);leader.setAttribute('y1',anchorY);leader.setAttribute('x2',x);leader.setAttribute('y2',chosen.y);
+  }
+}
+function updateGuideSurface(){
+  if(!preparedBoundaries||!surface)return;
+  const compatible=player.phase!=='transition'||sequence.motions[player.index]?.compatible;
+  for(const {line} of districtLines)line.visible=compatible;
+  if(!compatible)return;
+  const valid=updateDistrictBoundaries(preparedBoundaries,surface.body.geometry.attributes.position.array);
+  for(const {line} of districtLines){line.visible=!!valid;line.geometry.attributes.position.needsUpdate=!!valid;}
 }
 function resetView() {
   if(!home)return;
   const vfov=THREE.MathUtils.degToRad(camera.fov),hfov=2*Math.atan(Math.tan(vfov/2)*Math.max(.35,camera.aspect));
-  const distance=home.radius/Math.sin(Math.min(vfov,hfov)/2)*(1.06-.28*Math.max(0,Math.min(1,(camera.aspect-1)/.35)));
-  controls.target.copy(home.center);camera.position.copy(home.center).addScaledVector(new THREE.Vector3(1.05,-1.5,1.28).normalize(),distance);
+  const distance=home.radius/Math.sin(Math.min(vfov,hfov)/2)*(.86-.08*Math.max(0,Math.min(1,(camera.aspect-1)/.35)));
+  controls.target.copy(home.center);camera.position.copy(home.center).addScaledVector(new THREE.Vector3(0,-1.25,2.2).normalize(),distance);
   controls.maxDistance=distance*1.8;controls.minDistance=distance*.35;controls.update();dirty=true;
 }
 function label(value){return manifest.period?.labels?.[String(value)]||String(value);}
@@ -229,6 +341,14 @@ function syncPlayback(){
   $('gallery-replay').textContent=reduced.matches?(player.phase==='complete'?'처음 관측':'다음 관측'):player.playing?'머무르기':player.phase==='complete'?'처음부터 보기':player.index===0&&player.elapsed===0?'시간 흐르기':'계속 흐르기';
   $('gallery-replay').setAttribute('aria-pressed',String(player.playing));
   const from=label(observations[player.index].year),to=player.phase==='transition'?label(observations[player.index+1].year):null;
+  const reading=readings[player.phase==='transition'?player.index:player.index-1]||null;
+  const a=reading?label(observations[reading.from.index].year):null,b=reading?label(observations[reading.to.index].year):null;
+  $('gallery-reading-region').textContent=names[currentRegion];
+  $('gallery-reading-period').textContent=reading?`${a} → ${b}`:to?`${from} → ${to}`:from;
+  $('gallery-reading-caption').textContent=reading?(player.phase==='transition'?'두 관측 사이의 변화':'도착한 관측 · 색은 앞선 관측과 비교'):player.index===0&&player.phase!=='transition'?'첫 관측 · 이 장면에서 시작합니다':'관측 범위가 달라 색으로 비교하지 않습니다';
+  $('gallery-reading-key').hidden=!reading;
+  syncLocationReading(reading);
+  renderer.domElement.dataset.changeBasis=reading?`${a}/${b}`:'none';
   $('gallery-period').textContent=to?`${from} → ${to}`:from;
   renderer.domElement.dataset.observation=from;renderer.domElement.dataset.phase=player.phase;
   renderer.domElement.dataset.progress=String(Math.round(player.progress*1000)/1000);
@@ -239,7 +359,8 @@ function renderPlayback(){
   if(lastSample!==key){
     if(player.phase==='transition'){sample=sampleSurfaceMotion(sequence.motions[player.index],player.progress,sample);applySample(sample);}
     else setSurface(sequence.snapshots[player.index]);
-    lastSample=key;syncPlayback();
+    setReading(readings[player.phase==='transition'?player.index:player.index-1]||null);
+    updateGuideSurface();lastSample=key;syncPlayback();
   }
 }
 async function loadRegion(id){
@@ -250,19 +371,20 @@ async function loadRegion(id){
   try{
     const ordered=[...selected.webgl.frames.absolute].sort((a,b)=>a.year-b.year);
     if(!ordered.length||ordered.some(item=>!Number.isFinite(Number(item.year))||!item.url)||new Set(ordered.map(item=>Number(item.year))).size!==ordered.length)throw new Error('Invalid observation timeline');
-    const [base,...frames]=await Promise.all([packet(selected.webgl.static_url),...ordered.map(item=>packet(item.url))]);
+    const [base,interaction,...frames]=await Promise.all([packet(selected.webgl.static_url),selected.interaction_url?fetch(selected.interaction_url).then(response=>response.ok?response.json():null).catch(()=>null):null,...ordered.map(item=>packet(item.url))]);
     if(request!==generation)return;
     const model=createSurfaceSequence(base,frames);if(!model)throw new Error('Invalid observed surface');
+    const validatedReadings=model.motions.map((_,i)=>adjacentReading(model,i,'transition'));
     candidate=createSurface(model.snapshots[0],base);
     const bounds=new THREE.Box3();
     for(const snapshot of model.snapshots)for(let i=0;i<model.count;i++)if(snapshot.observed[i])bounds.expandByPoint(new THREE.Vector3(snapshot.positions[i*3],snapshot.positions[i*3+1],snapshot.z[i]));
     if(base.base_positions) for(let i=0;i<base.base_positions.length;i+=3) bounds.expandByPoint(new THREE.Vector3(base.base_positions[i],base.base_positions[i+1],base.base_positions[i+2]*2.4));
     const center=bounds.getCenter(new THREE.Vector3());candidate.group.position.set(-center.x,-center.y,.12);
     const old=sculpture;surface=candidate;sculpture=candidate.group;candidate=null;
-    scene.add(sculpture);sequence=model;observations=ordered;currentRegion=id;sample={};lastSample='';
-    player=createGalleryPlayback(model.snapshots.length);if(reduced.matches)player.playing=false;
+    scene.add(sculpture);sequence=model;readings=validatedReadings;observations=ordered;districtPairs=ordered.slice(1).map((entry,i)=>districtReadings(selected,ordered[i].year,entry.year));currentRegion=id;sample={};lastSample='';
+    player=createGalleryPlayback(model.snapshots.length,{hold:2400,firstHold:4000});if(reduced.matches)player.playing=false;
     home={center:new THREE.Vector3(0,0,center.z+.12),radius:bounds.getBoundingSphere(new THREE.Sphere()).radius};
-    bloom.bind();if(old){scene.remove(old);dispose(old);}resetView();renderPlayback();
+    setupGuide(base,selected,interaction);bloom.bind();if(old){scene.remove(old);dispose(old);}resetView();renderPlayback();
     $('gallery-region-name').textContent=names[id];$('gallery-records').href=`./records.html?region=${id}`;
     regionButtons.forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.galleryRegion===id)));
     renderer.domElement.dataset.observationLayers=String(ordered.length);renderer.domElement.dataset.region=id;

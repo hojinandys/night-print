@@ -78,7 +78,7 @@ def update_lock(path):
         yield
     finally:path.unlink(missing_ok=True)
 
-VIEWER_FILES=('records.html','gallery.js','gallery.css','gallery-geometry.mjs','gallery-surface.mjs','gallery-playback.mjs','viewer3d.js','surface-transition.mjs','light-memory.mjs','light-trace-flow.mjs','story.mjs','place-stories.mjs','place-story-data.mjs','immersive-focus.mjs','observation-cache.mjs','playback.mjs','playback-speed.mjs','vendor/three.module.js','vendor/three.core.js',
+VIEWER_FILES=('records.html','gallery.js','gallery.css','gallery-geometry.mjs','gallery-surface.mjs','gallery-reading.mjs','gallery-boundaries.mjs','gallery-playback.mjs','viewer3d.js','surface-transition.mjs','light-memory.mjs','light-trace-flow.mjs','story.mjs','place-stories.mjs','place-story-data.mjs','immersive-focus.mjs','observation-cache.mjs','playback.mjs','playback-speed.mjs','vendor/three.module.js','vendor/three.core.js',
               'vendor/OrbitControls.js','vendor/RoomEnvironment.js',
               'vendor/LineSegments2.js','vendor/LineSegmentsGeometry.js','vendor/LineMaterial.js',
               'vendor/THREE-LICENSE.txt')
