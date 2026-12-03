@@ -5,6 +5,7 @@ import { packet, charcoalGround } from './viewer3d.js?v=258a8cfa4d64';
 import { createSurfaceSequence, sampleSurfaceMotion } from './gallery-surface.mjs?v=379f1fcb43df';
 import { adjacentReading, locationGuide, districtReadings, strongestDistricts } from './gallery-reading.mjs?v=d53145ee4a31';
 import { prepareDistrictBoundaries, updateDistrictBoundaries } from './gallery-boundaries.mjs?v=ac4d01fa582b';
+import { radianceReading, magnitudeStrength, pairSummary } from './gallery-magnitude.mjs?v=9131ae11ac7a';
 import { createGalleryPlayback, tickGalleryPlayback, toggleGalleryPlayback } from './gallery-playback.mjs?v=494cb6c0f330';
 
 // The artwork moves the original observed surface. History is surviving
@@ -17,7 +18,7 @@ const actions = [$('gallery-replay'), $('gallery-fold'), $('gallery-reset'), $('
 const names = { seoul: '서울', busan: '부산', jeju: '제주' };
 let manifest, currentRegion, generation = 0, sculpture, surface, sequence, observations, player;
 let renderer, scene, camera, controls, home, bloom, previousTime = null, dirty = true, contextLost = false;
-let guide = null, markers = [], guideCameraPoint, readings = [];
+let guide = null, markers = [], guideCameraPoint, readings = [], magnitudeReadings = [];
 let guideRegion, guideInteraction, districtPairs = [], guidePairKey = null, pinnedDistrict = null, guidePaths = new Map(), districtLines = [], preparedBoundaries = null;
 let traces = true, speed = 1, lastSample = '', sample = {}, traceBlend = 1;
 const traceUniform = { value: 1 };
@@ -51,8 +52,8 @@ const attachedTraceShader = `
     return coverage*smoothstep(tracePattern(p)-.06,tracePattern(p)+.06,coverage);
   }
 `;
-// All luminous responses use one fixed display-height scale across cities and
-// years. Fine engraving and grain are material, never additional observations.
+// Comparison colors share a fixed radiance-difference scale across cities and
+// observations. Fine engraving and grain remain material, not measured detail.
 function surfaceMaterial() {
   const material = new THREE.MeshStandardMaterial({ color: new THREE.Color(.018, .014, .009), metalness: .68, roughness: .34, envMapIntensity: .075, side: THREE.DoubleSide });
   material.onBeforeCompile = shader => {
@@ -62,8 +63,13 @@ function surfaceMaterial() {
     shader.fragmentShader = `varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; varying vec2 vChange; uniform float uTrace;\n${attachedTraceShader}\n` + shader.fragmentShader;
     shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
-      vec2 change = 1.0 - exp(-max(vChange,vec2(0.0)) / .055);
-      float gaining = change.x, losing = change.y;
+      // A signed radiance difference is interpolated BEFORE separating signs.
+      // Neutral <= 0.5; one fixed symmetric asinh response, saturated at >=10.
+      float deltaRadiance = vChange.x - vChange.y;
+      float amount = abs(deltaRadiance);
+      float strength = clamp((log(amount + sqrt(amount*amount+1.0)) - .4812118251) / 2.5170111252, 0.0, 1.0);
+      float gaining = deltaRadiance > 0.0 ? strength : 0.0;
+      float losing = deltaRadiance < 0.0 ? strength : 0.0;
       float changed = max(gaining, losing);
       float memory = survivingCoat(vLight.x,vRelief.xy) * uTrace;
       float rise = (1.0 - exp(-max(0.0,vLight.y) / .035)) * uTrace * .20;
@@ -77,22 +83,22 @@ function surfaceMaterial() {
       diffuseColor.rgb *= .86 + grain * .19;
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.07,.036,.011), memory*.18 + rise*.10);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.020,.042,.065), retreat*.32);
-      diffuseColor.rgb += engraving * vec3(.11,.058,.018) * (.42 + memory*.12);
-      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.26,.10,.018),gaining*.72);
-      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.018,.11,.22),losing*.82);
+      diffuseColor.rgb += engraving * vec3(.048,.052,.060) * (.28 + memory*.06);
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.38,.15,.023),gaining*.88);
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.015,.12,.31),losing*.88);
     `);
     shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
       #include <emissivemap_fragment>
       totalEmissiveRadiance += vec3(.8,.29,.035) * memory * .06;
       totalEmissiveRadiance += vec3(1.8,.73,.11) * rise * .11;
       totalEmissiveRadiance += vec3(.055,.13,.18) * retreat * .12;
-      totalEmissiveRadiance += vec3(1.,.36,.035)*gaining*.24 + vec3(.025,.33,.85)*losing*.29;
+      totalEmissiveRadiance += vec3(1.,.36,.035)*gaining*.40 + vec3(.025,.33,.85)*losing*.36;
       vec3 engravedLight = mix(vec3(.30,.33,.37),vec3(1.,.55,.10),gaining);
       engravedLight = mix(engravedLight,vec3(.10,.64,1.),losing);
-      totalEmissiveRadiance += engraving * engravedLight * (.27 + memory*.16 + changed*.35 + rise*.35);
+      totalEmissiveRadiance += engraving * engravedLight * (.11 + memory*.05 + changed*.27 + rise*.22);
     `);
   };
-  material.customProgramCacheKey = () => 'night-print-readable-geography-2';
+  material.customProgramCacheKey = () => 'night-print-quantified-radiance-3';
   return material;
 }
 function createSurface(snapshot, base) {
@@ -106,7 +112,7 @@ function createSurface(snapshot, base) {
     foundation.setIndex(new THREE.BufferAttribute(base.base_triangles,1));
     if(base.base_normals) foundation.setAttribute('normal',new THREE.BufferAttribute(base.base_normals.slice(),3));
     else foundation.computeVertexNormals();
-    const plinth = new THREE.Mesh(foundation,new THREE.MeshStandardMaterial({color:new THREE.Color(.012,.017,.025),metalness:.62,roughness:.37,envMapIntensity:.05,flatShading:true,side:THREE.DoubleSide}));
+    const plinth = new THREE.Mesh(foundation,new THREE.MeshStandardMaterial({color:new THREE.Color(.0015,.0018,.0022),metalness:0,roughness:.96,envMapIntensity:0,flatShading:true,side:THREE.DoubleSide}));
     plinth.castShadow=true;plinth.receiveShadow=true;plinth.scale.z=2.4;group.add(plinth);
   }
   return { group, body, snapshot, index: snapshot.indices, crossfade: null };
@@ -119,8 +125,9 @@ function updateGeometry(geometry, values, field, materialHeight, normals = true)
 }
 function setReading(motion) {
   const values = surface.body.geometry.attributes.changeField.array;
+  const quantity = motion ? magnitudeReadings[motion.from.index] : null;
   for(let i=0;i<values.length/2;i++) {
-    values[i*2]=motion?.gain[i]||0; values[i*2+1]=motion?.loss[i]||0;
+    values[i*2]=quantity?.gain[i]||0; values[i*2+1]=quantity?.loss[i]||0;
   }
   surface.body.geometry.attributes.changeField.needsUpdate=true;
 }
@@ -256,7 +263,7 @@ function setupGuide(base, selected, interaction) {
     node.setAttribute('d',parts.join(' '));node.setAttribute('class','guide-district');node.setAttribute('fill-rule','evenodd');
     node.setAttribute('tabindex','0');node.setAttribute('role','button');node.setAttribute('aria-label',`${district.name} 위치와 평균 변화 보기`);
     const title=document.createElementNS('http://www.w3.org/2000/svg','title');title.textContent=district.name;node.append(title);
-    const select=()=>{pinnedDistrict=String(district.id);guidePairKey=null;syncLocationReading(readings[player.phase==='transition'?player.index:player.index-1]||null);dirty=true;};
+    const select=()=>{pinnedDistrict=pinnedDistrict===String(district.id)?null:String(district.id);guidePairKey=null;syncLocationReading(readings[player.phase==='transition'?player.index:player.index-1]||null);dirty=true;};
     node.addEventListener('click',select);node.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();select();}});
     $('gallery-map-districts').append(node);guidePaths.set(String(district.id),node);
   }
@@ -270,6 +277,12 @@ function setupGuide(base, selected, interaction) {
   }
   guideCameraPoint=new THREE.Vector3();
 }
+function signedQuantity(value, digits=2){
+  if(!Number.isFinite(value))return '—';
+  if(value===0)return (0).toFixed(digits);
+  const sign=value>0?'+':'−',absolute=Math.abs(value),minimum=10**(-digits);
+  return sign+(absolute<minimum?`<${minimum.toFixed(digits)}`:absolute.toFixed(digits));
+}
 function syncLocationReading(reading){
   if(!guide||!guideRegion)return;
   const key=`${reading?.from.index??'none'}/${pinnedDistrict}`;if(guidePairKey===key)return;guidePairKey=key;
@@ -282,9 +295,13 @@ function syncLocationReading(reading){
   for(const id of anchorIds){
     const anchor=allAnchors.find(item=>String(item.id)===id);if(!anchor)continue;
     const entry=entries.find(item=>item.id===id),direction=entry?.delta>0?'gain':entry?.delta<0?'loss':'neutral';
-    const node=document.createElement('div');node.className=`gallery-marker ${entry?'is-reading':''} marker-${direction}`;
+    const node=document.createElement('div');node.className=`gallery-marker ${entry?'is-reading':''} ${highlighted.has(id)?'is-highlight':''} marker-${direction}`;
     const name=document.createElement('span');name.textContent=anchor.name;node.append(name);
-    if(entry){const detail=document.createElement('small');detail.textContent=`구역 평균 ${entry.delta>0?'↑ 증가':entry.delta<0?'↓ 감소':'변화 없음'}`;node.append(detail);}
+    if(entry){
+      const amount=document.createElement('strong');amount.className='marker-amount';amount.textContent=signedQuantity(entry.delta);node.append(amount);
+      const detail=document.createElement('small');detail.className='marker-values';detail.textContent=`${entry.from.toFixed(1)} → ${entry.to.toFixed(1)} · ${entry.percent===null?'비율 없음':signedQuantity(entry.percent,1)+'%'}`;node.append(detail);
+      const meter=document.createElement('div');meter.className='marker-meter';const bar=document.createElement('i');const strength=magnitudeStrength(entry.delta);bar.style.width=`${strength*50}%`;bar.style.left=entry.delta<0?`${50-strength*50}%`:'50%';meter.append(bar);node.append(meter);
+    }
     $('gallery-markers').append(node);
     const mapLabel=document.createElementNS('http://www.w3.org/2000/svg','text');
     const x=anchor.xyz[0]*guide.scale+guide.offsetX,y=guide.offsetY-anchor.xyz[1]*guide.scale;
@@ -294,10 +311,27 @@ function syncLocationReading(reading){
     const leader=document.createElementNS('http://www.w3.org/2000/svg','line');leader.setAttribute('class',`leader-${direction}`);$('gallery-leaders').append(leader);
     markers.push({node,anchor,nearest,leader,priority:id===pinnedDistrict?4:highlighted.has(id)?3:0});
   }
-  for(const [id,node] of guidePaths){const entry=highlighted.get(id);node.setAttribute('class',`guide-district${entry?entry.delta>0?' map-gain':' map-loss':''}${id===pinnedDistrict?' is-pinned':''}`);node.setAttribute('aria-pressed',String(id===pinnedDistrict));}
+  for(const [id,node] of guidePaths){
+    const entry=entries.find(item=>item.id===id),strength=entry?magnitudeStrength(entry.delta):0;
+    const target=entry?.delta>0?[223,157,48]:[48,143,213],base=[20,28,38];
+    node.style.fill=`rgb(${base.map((v,i)=>Math.round(v+(target[i]-v)*strength)).join(' ')})`;
+    node.setAttribute('class',`guide-district${highlighted.has(id)?entry?.delta>0?' map-gain':' map-loss':''}${id===pinnedDistrict?' is-pinned':''}`);
+    node.setAttribute('aria-pressed',String(id===pinnedDistrict));
+    const district=guideRegion.districts.find(item=>String(item.id)===id);node.setAttribute('aria-label',`${district?.name||id} 위치와 평균 변화 보기${entry?`, 평균 변화 ${signedQuantity(entry.delta)} nW/cm²/sr`:''}`);
+    const title=node.querySelector('title');if(title)title.textContent=entry?`${entry.name} · 평균 ${entry.from.toFixed(2)} → ${entry.to.toFixed(2)} · ${signedQuantity(entry.delta)} nW/cm²/sr`:district?.name||id;
+  }
   for(const {id,line} of districtLines){const entry=highlighted.get(id);line.material.color.set(entry?entry.delta>0?0xffcf70:0x78cbff:0xb0c2cd);line.material.opacity=entry ? .95 : .23;}
-  $('gallery-location-caption').textContent=reading?'표면 색은 지점별 변화 · 이름표는 구역 평균':'북쪽이 위입니다 · 구역을 눌러 위치를 찾아보세요';
-  $('gallery-reading-places').textContent=strong.map(entry=>`${entry.name} 평균 ${entry.delta>0?'↑ 증가':'↓ 감소'}`).join(' · ');
+  $('gallery-location-caption').textContent=reading?'지도·이름표: 구역 평균 변화량':'북쪽이 위입니다 · 구역을 눌러 위치를 찾아보세요';
+  const summary=reading?pairSummary(guideInteraction,observations[reading.from.index].year,observations[reading.to.index].year):null;
+  $('gallery-reading-places').textContent=summary?`전체 평균 ${signedQuantity(summary.delta)}${summary.percent===null?'':` (${signedQuantity(summary.percent,1)}%)`}`:'';
+  $('gallery-area').hidden=!summary;
+  if(summary){
+    for(const [name,key] of [['lower','lower'],['small','small'],['higher','higher']])$('gallery-area-'+name).style.width=`${summary[key]}%`;
+    $('gallery-area-text').textContent=`감소 ${summary.lower.toFixed(1)}% · 작은 차이 ${summary.small.toFixed(1)}% · 증가 ${summary.higher.toFixed(1)}%`;
+  }
+  $('gallery-scale').hidden=!reading;
+  $('gallery-height-key').textContent=reading?'높이 = 빛의 세기 · 색의 진하기 = 변화량':'높이는 빛의 세기입니다. 다음 관측부터 변화량을 봅니다.';
+
 }
 function positionGuide(){
   if(!guide||!surface||!sculpture)return;
@@ -381,7 +415,7 @@ async function loadRegion(id){
     if(base.base_positions) for(let i=0;i<base.base_positions.length;i+=3) bounds.expandByPoint(new THREE.Vector3(base.base_positions[i],base.base_positions[i+1],base.base_positions[i+2]*2.4));
     const center=bounds.getCenter(new THREE.Vector3());candidate.group.position.set(-center.x,-center.y,.12);
     const old=sculpture;surface=candidate;sculpture=candidate.group;candidate=null;
-    scene.add(sculpture);sequence=model;readings=validatedReadings;observations=ordered;districtPairs=ordered.slice(1).map((entry,i)=>districtReadings(selected,ordered[i].year,entry.year));currentRegion=id;sample={};lastSample='';
+    scene.add(sculpture);sequence=model;readings=validatedReadings;magnitudeReadings=validatedReadings.map(radianceReading);observations=ordered;districtPairs=ordered.slice(1).map((entry,i)=>districtReadings(selected,ordered[i].year,entry.year));currentRegion=id;sample={};lastSample='';
     player=createGalleryPlayback(model.snapshots.length,{hold:2400,firstHold:4000});if(reduced.matches)player.playing=false;
     home={center:new THREE.Vector3(0,0,center.z+.12),radius:bounds.getBoundingSphere(new THREE.Sphere()).radius};
     setupGuide(base,selected,interaction);bloom.bind();if(old){scene.remove(old);dispose(old);}resetView();renderPlayback();

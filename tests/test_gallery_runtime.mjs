@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { createSurfaceSequence, sampleSurfaceMotion } from '../dist/gallery-surface.mjs';
 import { createGalleryPlayback, tickGalleryPlayback, toggleGalleryPlayback } from '../dist/gallery-playback.mjs';
 import { adjacentReading, districtReadings } from '../dist/gallery-reading.mjs';
+import { radianceReading } from '../dist/gallery-magnitude.mjs';
 
 const source = readFileSync(new URL('../dist/gallery.js', import.meta.url), 'utf8');
 function fn(name) {
@@ -64,13 +65,13 @@ function harness(packetOverride = ordinaryPacket) {
   const context = vm.createContext({
     $, status: $('gallery-status'), manifest, regionButtons, actions, reduced, renderer, canvas: renderer.domElement,
     names: { seoul: '서울', busan: '부산', jeju: '제주' },
-    readings: [], districtPairs: [], sculpture: null, surface: null, sequence: null, observations: null, player: null, currentRegion: undefined,
+    readings: [], magnitudeReadings: [], districtPairs: [], sculpture: null, surface: null, sequence: null, observations: null, player: null, currentRegion: undefined,
     generation: 0, contextLost: false, dirty: false, previousTime: null, traces: true, speed: 1, lastSample: '', sample: {}, traceBlend: 1,
     traceUniform: { value: 1 }, vertexData: '', attachedTraceShader: '', document,
     home: null, scene: new Group(), controls: { enableDamping: true, update() {} },
     bloom: { bind() {}, render() { draws.push(true); } },
     resetView() {}, setupGuide() {}, positionGuide() {}, syncLocationReading() {}, updateGuideSurface() {}, console: { error(...args) { errors.push(args); } }, packet: packetOverride,
-    createSurfaceSequence, sampleSurfaceMotion, createGalleryPlayback, tickGalleryPlayback, toggleGalleryPlayback, adjacentReading, districtReadings,
+    createSurfaceSequence, sampleSurfaceMotion, createGalleryPlayback, tickGalleryPlayback, toggleGalleryPlayback, adjacentReading, districtReadings, radianceReading,
     THREE: {
       Group, BufferGeometry: Geometry, BufferAttribute: class { constructor(array, itemSize) { this.array = array; this.itemSize = itemSize; } setUsage() { return this; } },
       Mesh, MeshStandardMaterial: Material, ShaderMaterial: Material,
@@ -100,7 +101,11 @@ function harness(packetOverride = ordinaryPacket) {
 }
 const positions = h => Array.from(h.context.surface.body.geometry.attributes.position.array);
 const changes = h => Array.from(h.context.surface.body.geometry.attributes.changeField.array);
-const packedChanges = motion => Array.from(motion.gain).flatMap((gain, i) => [gain, motion.loss[i]]);
+const packedChanges = motion => {
+  const reading = radianceReading(motion);
+  assert.ok(reading, 'A compatible observation pair has a real radiance reading');
+  return Array.from(reading.gain).flatMap((gain, i) => [gain, reading.loss[i]]);
+};
 function advance(h, from, to, step = 100) { for (let t = from; t <= to; t += step) h.renderer.loop(t); }
 
 test('a late region result cannot replace the newer surface, active observation or record link', async () => {
@@ -108,12 +113,13 @@ test('a late region result cannot replace the newer surface, active observation 
   const h = harness(async url => { await (url.startsWith('seoul/') ? old.promise : current.promise); return ordinaryPacket(url); });
   const first = h.context.loadRegion('seoul'), next = h.context.loadRegion('busan');
   current.resolve(); await next;
-  const sculpture = h.context.sculpture, count = h.resources.length, player = h.context.player;
+  const sculpture = h.context.sculpture, count = h.resources.length, player = h.context.player, magnitudes = h.context.magnitudeReadings;
   assert.equal(h.context.currentRegion, 'busan');
   assert.equal(h.$('gallery-records').href, './records.html?region=busan');
   old.resolve(); await first;
   assert.equal(h.context.sculpture, sculpture);
   assert.equal(h.context.player, player);
+  assert.equal(h.context.magnitudeReadings, magnitudes, 'A stale region cannot replace the current radiance cache');
   assert.equal(h.context.currentRegion, 'busan');
   assert.equal(h.resources.length, count, 'A stale packet result cannot allocate a second GPU surface');
   assert.equal(h.context.scene.children.length, 1);
@@ -123,10 +129,11 @@ test('invalid new observations retain the existing surface, playback and usable 
   const h = harness(async url => url === 'busan/2016' ? { z: new Float32Array([NaN]) } : ordinaryPacket(url));
   await h.context.loadRegion('seoul');
   advance(h, 0, 4600);
-  const original = h.context.sculpture, player = h.context.player, previous = positions(h), count = h.resources.length;
+  const original = h.context.sculpture, player = h.context.player, previous = positions(h), count = h.resources.length, magnitudes = h.context.magnitudeReadings;
   await h.context.loadRegion('busan');
   assert.equal(h.context.sculpture, original);
   assert.equal(h.context.player, player);
+  assert.equal(h.context.magnitudeReadings, magnitudes, 'Invalid replacement data retains the current radiance scale and observations');
   assert.deepEqual(positions(h), previous);
   assert.equal(h.context.currentRegion, 'seoul');
   assert.equal(h.resources.length, count, 'Validate all observations before creating a replacement surface');
@@ -301,6 +308,22 @@ test('adjacent change remains readable after arrival and while paused or traces 
   h.$('gallery-replay').click();
   assert.ok(changes(h).every(value => value === 0), 'Replay resets the comparison along with the first observation');
   assert.equal(h.renderer.domElement.dataset.changeBasis, 'none');
+});
+
+test('the displayed change field uses real radiance differences rather than equal logarithmic height steps', async () => {
+  const values = { 2015: [0,1,2,1], 2016: [1,2,1,1], 2017: [1,2,1,1] };
+  const h = harness(async url => url.endsWith('/static') ? base : { z: new Float32Array(values[Number(url.split('/').at(-1))]) });
+  await h.context.loadRegion('seoul'); advance(h, 0, 10000);
+  const motion = h.context.sequence.motions[0], field = changes(h);
+  assert.equal(motion.gain[0], motion.gain[1], 'Both fixture points rise by exactly one displayed height unit');
+  const radiance = height => Math.expm1(height * Math.log(101) / 2.8);
+  const expected = [radiance(1) - radiance(0), 0, radiance(2) - radiance(1), 0, 0, radiance(2) - radiance(1), 0, 0];
+  for (let i = 0; i < field.length; i++) assert.ok(Math.abs(field[i] - expected[i]) < 1e-5, `vertex component ${i} retains its actual nW change`);
+  assert.ok(field[2] > field[0] * 4, 'The same display-height step at a brighter point represents a much larger radiance change');
+  assert.equal(field[2], field[5], 'Equal observed gain and loss share the same absolute magnitude scale');
+  assert.deepEqual(positions(h), Array.from(h.context.sequence.snapshots[1].positions), 'Magnitude coloring never changes measured geometry');
+  h.$('gallery-replay').click(); h.$('gallery-fold').click(); advance(h, 10100, 11200);
+  assert.deepEqual(changes(h), field, 'Pausing or removing historical traces cannot rescale the radiance difference');
 });
 
 test('changed observation coverage clears prior comparison from both crossfade surfaces', async () => {
