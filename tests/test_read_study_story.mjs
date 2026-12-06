@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { summarizeArea, describeArea, verifiedContexts, requestedPlaceStory, cellHistory } from '../dist/read-study-story.mjs';
+import { summarizeArea, describeArea, verifiedContexts, requestedPlaceStory, cellHistory, caseScene, caseReading, guidedContrast } from '../dist/read-study-story.mjs';
 import { PLACE_STORIES } from '../dist/place-stories.mjs';
 
 const observed = cells => ({ baseline: 2015, year: 2023, cells });
@@ -142,4 +142,123 @@ test('records deep link activates the vetted scene and scrolls to its story', ()
   assert.deepEqual(scrolled, ['place-story-panel']);
   assert.equal(context.openRequestedPlaceStory(manifest, { search: '?story=unknown' }), false);
   assert.equal(selected.length, 1);
+});
+
+
+test('in-map case keeps the reviewed fixed footprint and its actual comparison period', () => {
+  for (const story of PLACE_STORIES) {
+    const scene = caseScene(manifest, storyGrid(story), story.id);
+    assert.equal(scene.baseline, story.fromYear);
+    assert.equal(scene.year, story.toYear);
+    assert.deepEqual(scene.years, manifest.years.filter(y => y >= story.fromYear && y <= story.toYear));
+    assert.equal(scene.scope.areaKm2, story.observation.areaKm2);
+    assert.equal(scene.scope.cellCount, story.observation.cellCount);
+    assert.equal(scene.scope.coveragePct, story.observation.coveragePct);
+    assert.equal(scene.scope.units, story.observation.units);
+    assert.match(scene.geometryNote, /공식 사업 경계가 아닙니다/);
+    const start = caseReading(scene, scene.baseline), end = caseReading(scene, scene.year);
+    assert.equal(start.delta, 0);
+    assert.equal(end.from, scene.observation.from);
+    assert.equal(end.to, scene.observation.to);
+    assert.equal(end.delta, scene.observation.delta);
+    assert.equal(caseReading(scene, 2017.5), null);
+    assert.equal(caseReading(scene, 2024), null);
+    if (scene.baseline > 2015) assert.equal(caseReading(scene, 2015), null);
+  }
+});
+
+test('in-map cases cannot bypass source checks or manufacture an unavailable case', () => {
+  const grid = storyGrid(PLACE_STORIES[0]);
+  assert.equal(caseScene(manifest, grid, 'unknown'), null);
+  assert.equal(caseScene({ ...manifest, period: { kind: 'monthly_same_month' } }, grid, PLACE_STORIES[0].id), null);
+  assert.equal(caseScene(manifest, { ...grid, source: { ...grid.source, series_sha256: 'different' } }, PLACE_STORIES[0].id), null);
+  assert.equal(caseReading(null, 2019), null);
+});
+
+test('Jeju map narrative stops at its actual 2018 arrival and preserves the longer records story', () => {
+  const story = PLACE_STORIES.find(item => item.id === 'jeju-tourism');
+  const before = JSON.stringify(story), scene = caseScene(manifest, storyGrid(story), story.id);
+  assert.deepEqual(scene.years, [2016, 2017, 2018]);
+  assert.equal(scene.baseline, 2016);
+  assert.equal(scene.year, 2018);
+  const arrival = caseReading(scene, scene.year);
+  assert.equal(arrival.from, 2.00150192);
+  assert.equal(arrival.to, 34.1050627);
+  assert.ok(Math.abs(arrival.delta - 32.10356078) < 1e-10);
+  assert.ok(caseReading(scene, 2017).to > arrival.from);
+  assert.ok(arrival.to > caseReading(scene, 2017).to);
+  assert.equal(caseReading(scene, 2019), null);
+  assert.match(scene.title, /개장하던 시기/);
+  assert.match(scene.interpretation, /2016년부터 2018년까지/);
+  assert.match(scene.interpretation, /2017–2018년/);
+  assert.doesNotMatch([scene.title, scene.interpretation, scene.question, scene.limits].join(' '), /정점|반등|계속 커질|이후 감소|개장 뒤|2019|2020|2021|2022|2023/);
+  assert.match(scene.limits, /자연 상태가 아니다/);
+  assert.match(scene.limits, /특정 시설의 효과.*해석할 수 없다/);
+  assert.equal(scene.fact, story.event.fact);
+  assert.deepEqual(scene.sources, story.event.sources);
+  assert.notEqual(scene.title, story.title);
+  assert.match(story.interpretation, /2018년 정점 이후/);
+  assert.equal(JSON.stringify(story), before);
+});
+
+test('case histories use an explicitly chosen actual baseline without mutating observed values', () => {
+  const grid = { years: [2015, 2017, 2019], cells: [{ id: 1, values: [50, 53, 46] }] };
+  const before = structuredClone(grid);
+  assert.deepEqual(cellHistory(grid, 1, 2017), [
+    { year: 2015, value: 50, delta: -3 }, { year: 2017, value: 53, delta: 0 }, { year: 2019, value: 46, delta: -7 }]);
+  assert.deepEqual(cellHistory(grid, 1, 2018), []);
+  assert.deepEqual(grid, before);
+});
+
+function contrastFixture() {
+  const make = (id, delta, area = 100, district = 'a', part = area) => ({
+    id, x: id, y: -id, from: 100, to: 100 + delta, delta, area_m2: area,
+    districts: [{ id: district, area_m2: part }],
+  });
+  return { grid: { years: [2015, 2023], districts: [{ id: 'a', name: '함께구' }, { id: 'b', name: '한쪽구' }] },
+    observed: { baseline: 2015, year: 2023, cells: [
+      make(1, 1), make(2, 3, 300), make(3, 80),
+      make(4, -1), make(5, -4, 300), make(6, -80),
+      make(7, 9, 900, 'b'), make(8, -1, 100, 'b'),
+    ] } };
+}
+
+test('guided contrast selects mixed area and area-weighted middle observations, not extreme changes', () => {
+  const { grid, observed } = contrastFixture(), guide = guidedContrast(grid, observed);
+  assert.equal(guide.districtId, 'a');
+  assert.equal(guide.gain.id, 2); assert.equal(guide.loss.id, 5);
+  assert.equal(guide.gain.delta, 3); assert.equal(guide.loss.delta, -4);
+  assert.equal(guide.summary.fractions.gain, .5); assert.equal(guide.summary.fractions.loss, .5);
+  assert.equal(guide.gain.from, 100); assert.equal(guide.loss.to, 96);
+  assert.match(guide.rationale, /중앙값/);
+  assert.equal(guidedContrast(grid, observed, 'b').districtId, 'b');
+  assert.equal(guidedContrast(grid, observed, 'unknown'), null);
+  assert.equal(guidedContrast(grid, { ...observed, year: 2015 }), null);
+});
+
+test('contrast guide remains reproducible if cells or districts are reordered', () => {
+  const { grid, observed } = contrastFixture(), before = structuredClone({ grid, observed });
+  const first = guidedContrast(grid, observed);
+  const reversed = guidedContrast({ ...grid, districts: [...grid.districts].reverse() },
+    { ...observed, cells: [...observed.cells].reverse() });
+  assert.equal(reversed.districtId, first.districtId);
+  assert.equal(reversed.gain.id, first.gain.id); assert.equal(reversed.loss.id, first.loss.id);
+  assert.deepEqual({ grid, observed }, before);
+});
+
+test('guide avoids a border-only observation when a predominant district cell exists', () => {
+  const { grid, observed } = contrastFixture();
+  observed.cells.push({ id: 9, x: 9, y: 9, from: 100, to: 102, delta: 2,
+    area_m2: 10000, districts: [{ id: 'a', area_m2: 1000 }] });
+  const guide = guidedContrast(grid, observed, 'a');
+  assert.notEqual(guide.gain.id, 9);
+  assert.equal(guidedContrast(grid, { ...observed, cells: observed.cells.filter(c => c.delta >= 0) }), null);
+});
+
+test('case objects and readings do not expose mutable source series or coverage', () => {
+  const story = PLACE_STORIES[0], before = JSON.stringify(story);
+  const scene = caseScene(manifest, storyGrid(story), story.id);
+  const reading = caseReading(scene, scene.year);
+  scene.series[0].mean = 999; scene.scope.areaKm2 = 999; reading.scope.areaKm2 = 1000;
+  assert.equal(JSON.stringify(story), before);
 });

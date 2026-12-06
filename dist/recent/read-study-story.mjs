@@ -1,4 +1,4 @@
-import { signOfChange } from './read-study-model.mjs?v=abfcac43f4d1';
+import { signOfChange } from './read-study-model.mjs?v=9fd9a250ef2f';
 import { eligiblePlaceStories, observationSummary, projectPlace } from './place-stories.mjs?v=8a5b4c065740';
 
 const finite = value => typeof value === 'number' && Number.isFinite(value);
@@ -113,6 +113,11 @@ export function verifiedContexts(manifest, grid, year, districtId = null) {
         fromYear: story.fromYear, toYear: story.toYear,
         period: `${story.fromYear}–${story.toYear} · 별도 장소 범위의 관측`,
         observation: { from: observed.from, to: observed.to, delta: observed.change },
+        scope: { label: story.observation.scopeLabel, areaKm2: story.observation.areaKm2,
+          coveragePct: story.observation.coveragePct, commonCoveragePct: story.observation.commonCoveragePct,
+          squareAreaKm2: story.observation.squareAreaKm2, cellCount: story.observation.cellCount,
+          units: story.observation.units, mask: story.observation.mask },
+        series: story.observation.series.map(item => ({ year: item.year, mean: item.mean })),
         fact: story.event.fact, eventDate: story.event.date,
         interpretation: story.interpretation, question: story.question, limits: story.limits,
         sources: story.event.sources.map(source => ({ ...source })),
@@ -130,9 +135,95 @@ export function requestedPlaceStory(manifest, search = '') {
 }
 
 /** Actual observation endpoints for a small history trace; no invented years. */
-export function cellHistory(grid, cellId) {
+export function cellHistory(grid, cellId, baseline = grid?.years?.[0]) {
   const cell = grid?.cells?.find(item => item.id === cellId);
-  if (!cell || !Array.isArray(grid.years) || !Array.isArray(cell.values) ||
+  const baselineIndex = grid?.years?.indexOf(baseline) ?? -1;
+  if (!cell || baselineIndex < 0 || !Array.isArray(grid.years) || !Array.isArray(cell.values) ||
       cell.values.length !== grid.years.length || !cell.values.every(finite)) return [];
-  return grid.years.map((year, index) => ({ year, value: cell.values[index], delta: cell.values[index] - cell.values[0] }));
+  return grid.years.map((year, index) => ({ year, value: cell.values[index], delta: cell.values[index] - cell.values[baselineIndex] }));
+}
+
+
+/** A vetted case changes the comparison period, never the observation grid.
+ * Case summaries stay on the separately reviewed fixed footprint. They are
+ * deliberately not recomputed by counting every cell touched by its outline.
+ */
+export function caseScene(manifest, grid, id) {
+  const context = verifiedContexts(manifest, grid, manifest?.years?.at(-1)).find(item => item.id === id);
+  if (!context || !grid.years.includes(context.fromYear) || !grid.years.includes(context.toYear) ||
+      context.fromYear >= context.toYear || !context.series.every(item =>
+        Number.isSafeInteger(item.year) && finite(item.mean) && item.mean >= 0)) return null;
+  // The records page follows this case beyond 2018. This map scene stops at
+  // the reviewed opening comparison, so its narrative must stop there too.
+  const narrative = context.id === 'jeju-tourism' ? {
+    title: '개장하던 시기, 빛은 어떻게 달라졌을까',
+    interpretation: '공사 중이던 2016년부터 2018년까지, 같은 주변 관측 범위의 빛은 높아졌다. 2017–2018년의 단계별 개장 기록과 시기가 겹친다. 빛의 변화와 개장 기록을 나란히 놓고, 이 장소가 어떻게 쓰이기 시작했는지 살펴본다.',
+    question: '빛이 늘었다는 관측과 시설이 문을 열었다는 기록은, 이 장소를 서로 어떻게 다르게 보여 줄까?',
+    limits: '2016년은 이미 공사 중이며 개발 이전의 자연 상태가 아니다. 초기 값이 작아 증가율이 크게 보인다. 호텔·도로·주차장 등이 함께 관측되므로, 밝기 증가를 특정 시설의 효과나 방문객·매출 증가로 해석할 수 없다. 이 지도 장면은 2016–2018년만 비교한다.'
+  } : {};
+  return { ...context, ...narrative, baseline: context.fromYear, year: context.toYear,
+    years: grid.years.filter(year => year >= context.fromYear && year <= context.toYear),
+    geometryNote: '사각형은 고정 1.5 × 1.5km의 주변 관측 범위이며 공식 사업 경계가 아닙니다.',
+    scopeNote: '사례 수치는 사각형 안에서 검토한 공통 관측의 면적 가중 평균입니다. 도시·행정구역 전체 평균이 아닙니다.' };
+}
+
+/** An actual case endpoint only; no interpolated numbers or inferred years. */
+export function caseReading(scene, year) {
+  if (!scene?.years?.includes(year)) return null;
+  const from = scene.series?.find(item => item.year === scene.baseline)?.mean;
+  const to = scene.series?.find(item => item.year === year)?.mean;
+  if (![from, to].every(finite) || from < 0 || to < 0) return null;
+  return { baseline: scene.baseline, year, from, to, delta: to - from,
+    percent: from > 0 ? (to - from) / from * 100 : null,
+    scope: { ...scene.scope } };
+}
+
+const stableId = value => String(value);
+function representativeCell(cells, districtId, sign) {
+  const candidates = cells.flatMap(cell => {
+    const area = cell.districts?.find(part => String(part.id) === districtId)?.area_m2;
+    return signOfChange(cell.delta) === sign && finite(area) && area > 0 &&
+      [cell.x, cell.y, cell.from, cell.to, cell.delta].every(finite) ? [{ cell, area }] : [];
+  });
+  if (!candidates.length) return null;
+  // Prefer cells whose observation belongs predominantly to this district.
+  // Border cells are retained only if no predominant candidate exists.
+  const interior = candidates.filter(item => item.area >= item.cell.area_m2 * .95);
+  const pool = interior.length ? interior : candidates;
+  pool.sort((a, b) => Math.abs(a.cell.delta) - Math.abs(b.cell.delta) ||
+    stableId(a.cell.id).localeCompare(stableId(b.cell.id)));
+  const total = pool.reduce((sum, item) => sum + item.area, 0);
+  let accumulated = 0, median = pool.at(-1);
+  for (const item of pool) { accumulated += item.area; if (accumulated >= total / 2) { median = item; break; } }
+  const c = median.cell;
+  return { id: c.id, x: c.x, y: c.y, from: c.from, to: c.to, delta: c.delta,
+    sign, districtAreaM2: median.area };
+}
+
+/** A repeatable invitation to notice coexistence, not a ranking of change.
+ * Select the district with the largest smaller-side area share, then choose
+ * each sign's area-weighted median cell rather than a dramatic extreme.
+ */
+export function guidedContrast(grid, observed, districtId = null) {
+  if (!Array.isArray(grid?.districts) || !Array.isArray(observed?.cells) ||
+      observed.year === observed.baseline || !grid.years?.includes(observed.year) ||
+      !grid.years?.includes(observed.baseline)) return null;
+  const candidates = grid.districts.flatMap(district => {
+    const id = String(district.id);
+    if (districtId !== null && id !== String(districtId)) return [];
+    const summary = summarizeArea(observed, id);
+    if (!summary || summary.areas.gain <= 0 || summary.areas.loss <= 0) return [];
+    const gain = representativeCell(observed.cells, id, 1), loss = representativeCell(observed.cells, id, -1);
+    if (!gain || !loss) return [];
+    return [{ districtId: id, districtName: district.name, summary, gain, loss,
+      score: Math.min(summary.fractions.gain, summary.fractions.loss) }];
+  });
+  candidates.sort((a, b) => b.score - a.score || a.districtId.localeCompare(b.districtId));
+  const found = candidates[0];
+  if (!found) return null;
+  const { score, ...result } = found;
+  return { ...result, baseline: observed.baseline, year: observed.year,
+    title: '같은 지역, 서로 다른 두 자리',
+    body: `${found.districtName} 안에서도 기준보다 밝아진 자리와 어두워진 자리가 함께 있습니다. 두 표식을 살펴본 뒤 전체 도시로 돌아가 보세요.`,
+    rationale: '증가·감소 면적이 함께 나타나는 지역을 먼저 고르고, 경계에 덜 걸친 셀을 우선해 각 방향의 면적 가중 중앙값에 해당하는 실제 셀을 선택했습니다. 최대·최소 변화 순위나 사건의 원인을 뜻하지 않습니다.' };
 }

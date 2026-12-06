@@ -14,10 +14,10 @@ from geography_context import build as build_geography_context, validate as vali
 
 
 MASK = {'kind': 'fixed_common_observation_area', 'excluded': 'omitted', 'zero_is_valid': True}
-MAGNITUDE = {'transform': 'binned_abs_delta', 'neutral_delta': .5,
-             'upper_bounds': [2, 5, 10, 20, None],
-             'width_fractions': [.26, .40, .55, .69, .82],
-             'upper_inclusive': True, 'last_band': 'greater_than_20'}
+MAGNITUDE = {'transform': 'continuous_piecewise_width_with_reciprocal_tail', 'neutral_delta': .5,
+             'knots': [[.5, 0], [1, .22], [2, .30], [5, .43], [10, .55], [20, .65]],
+             'tail': {'from_delta': 20, 'from_width': .65, 'asymptotic_width': .82, 'scale_delta': 80},
+             'hard_value_clipping': False, 'proportional_area': False}
 
 
 def read_json(path):
@@ -138,7 +138,7 @@ def build(project, out):
                                  'districts': '한 셀은 여러 행정구와 겹칠 수 있습니다. share는 셀의 지역 경계 내 면적 대비 비율입니다. 각 조각은 동일한 500m 셀 평균을 공유하며 별도 측정값이 아닙니다.',
                                  'center': 'x/y는 원 격자의 실제 중심입니다. 경계에 걸친 셀의 중심이 행정 경계 밖에 있을 수 있습니다.',
                                  'missing': '생략된 셀은 이 판의 공통 관측에서 제외됐습니다. 실제 관측값 0과 다릅니다.',
-                                 'magnitude': '모든 지역에 같은 다섯 크기 구간을 씁니다. |차이| 0.5 초과–2 이하, 2 초과–5 이하, 5 초과–10 이하, 10 초과–20 이하, 20 초과를 구별하며 원래 값은 보존합니다. 크기는 구간 기호이며 면적 정비례가 아닙니다. ±0.5는 감상 기준이며 측정오차나 통계적 유의성 기준이 아닙니다.'},
+                                 'magnitude': '모든 지역·시점·비교기간에 같은 연속 크기 척도를 씁니다. 절댓값 0.5 초과부터 폭이 연속적으로 커지며 20 초과 값도 하나의 크기로 자르지 않습니다. 1·5·10·20·100은 구간이 아닌 읽기용 기준값입니다. 폭은 최대 셀 간격의 82%에 점근하며, 면적 정비례가 아닙니다. ±0.5는 감상 기준이며 측정오차나 통계적 유의성 기준이 아닙니다.'},
                        'context': build_geography_context(rid, coordinates),
                        'source': {**hashes, 'interaction_sha256': interaction_hash}}
         destination = out / 'data' / f'read-study-{rid}.json'

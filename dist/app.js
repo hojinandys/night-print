@@ -5,7 +5,7 @@ import { createObservationCache } from './observation-cache.mjs';
 import { createPlayback } from './playback.mjs';
 import { createPlaybackSpeed, PLAYBACK_SPEED_KEY } from './playback-speed.mjs?v=a439b2ea390b';
 import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary } from './place-stories.mjs?v=8a5b4c065740';
-import { requestedPlaceStory } from './read-study-story.mjs?v=03f405bbd760';
+import { requestedPlaceStory } from './read-study-story.mjs?v=e144cf99edf9';
 (() => {
   const $ = (id) => document.getElementById(id);
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateCells, observation, glyphSize, signOfChange, districtCells, mapBounds, hitCell, GLYPH_BANDS, magnitudeBand, interpolateGlyph, largestPolygon } from '../dist/read-study-model.mjs';
+import { validateCells, observation, glyphSize, signOfChange, districtCells, mapBounds, hitCell, GLYPH_ANCHORS, GLYPH_KNOTS, GLYPH_BANDS, magnitudeBand, interpolateGlyph, largestPolygon } from '../dist/read-study-model.mjs';
 
 const near = (actual, expected, tolerance = 1e-12) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} differs from ${expected}`);
 const grid = () => ({
@@ -25,40 +25,53 @@ test('the neutral band is inclusive and the first actual change outside it gets 
   }
 });
 
-test('absolute magnitude classes have inclusive upper bounds and one immutable scale for both signs', () => {
-  assert.ok(Object.isFrozen(GLYPH_BANDS));
-  assert.deepEqual(GLYPH_BANDS.map(b => b.width), [.26,.40,.55,.69,.82]);
-  for (const [i,band] of GLYPH_BANDS.entries()) {
-    assert.ok(Object.isFrozen(band));
-    assert.equal(magnitudeBand(band.min + .00001),band);
-    assert.equal(magnitudeBand(-band.sample),band);
-    if (Number.isFinite(band.max)) {
-      assert.equal(magnitudeBand(band.max),band);
-      assert.equal(magnitudeBand(band.max + .00001),GLYPH_BANDS[i+1]);
-    }
+test('legend anchors are immutable actual values on the shared continuous scale', () => {
+  assert.ok(Object.isFrozen(GLYPH_ANCHORS));
+  assert.deepEqual(GLYPH_ANCHORS.map(a=>a.value),[1,5,10,20,100]);
+  for (const anchor of GLYPH_ANCHORS) {
+    assert.ok(Object.isFrozen(anchor));
+    near(anchor.width,glyphSize(anchor.value,1));
+    near(anchor.width,glyphSize(-anchor.value,1));
   }
-  for (const value of [0,.5,-.5,NaN,Infinity,-Infinity]) assert.equal(magnitudeBand(value),null);
+  assert.ok(GLYPH_ANCHORS.at(-1).width>GLYPH_ANCHORS.at(-2).width,
+    'The last legend value is not an overflow class');
 });
 
-test('equal signed classes occupy equal triangle areas with visible width differences and no cell overlap', () => {
-  const triangleArea = width => Math.sqrt(3) / 4 * width * width;
-  for (const step of [.03, .2, 1, 6]) {
-    let previous = 0;
-    for (const magnitude of [.500001, 1, 2, 5, 10, 20, 50, 1000]) {
-      const positive = glyphSize(magnitude, step), negative = glyphSize(-magnitude, step);
-      assert.ok(positive >= previous && positive <= step * .82 + 1e-12);
-      near(triangleArea(positive), triangleArea(negative)); previous = positive;
+test('continuous magnitudes remain ordered, symmetric and inside the original source cells', () => {
+  for (const step of [.03,.2,1,6]) {
+    let prior=0;
+    for (const magnitude of [.500001,.6,1,1.5,2,3,5,7,10,15,20,25,50,100,179.11,200,1000,10000]) {
+      const size=glyphSize(magnitude,step);
+      assert.ok(size>prior,'Every distinct non-neutral value can change size');
+      assert.ok(size<step*.82,'No finite value in this range is clipped into a maximum class');
+      near(size,glyphSize(-magnitude,step));
+      assert.ok(size*Math.sqrt(3)/3<step/2,'Even the furthest tip stays inside its source cell');
+      near(size/step,glyphSize(magnitude,1));
+      prior=size;
     }
-    near(glyphSize(20, step), step * .69); near(glyphSize(200, step), step * .82);
-    near(glyphSize(1,step),glyphSize(2,step));
-    near(glyphSize(2.00001,step),step*.40);
-    near(glyphSize(25,step),glyphSize(200,step));
-    assert.ok(glyphSize(7,step) > glyphSize(1,step)*2, 'Intermediate and small classes are distinct');
-    assert.ok(glyphSize(200,step)*Math.sqrt(3)/3 < step/2, 'Even the furthest triangle tip stays inside its source cell');
-    near(glyphSize(5, step) / step, glyphSize(5, 1));
   }
-  for (const invalid of [NaN, Infinity, -Infinity]) assert.equal(glyphSize(invalid, 1), 0);
-  for (const invalid of [0, -1, NaN, Infinity]) assert.equal(glyphSize(5, invalid), 0);
+  for (const invalid of [NaN,Infinity,-Infinity,null,undefined]) assert.equal(glyphSize(invalid,1),0);
+  for (const invalid of [0,-1,NaN,Infinity]) assert.equal(glyphSize(5,invalid),0);
+});
+
+test('neither the neutral boundary, scale knots nor the high-value tail introduce geometry jumps', () => {
+  for (const knot of GLYPH_KNOTS) {
+    const a=glyphSize(knot.value-1e-8,1),b=glyphSize(knot.value,1),c=glyphSize(knot.value+1e-8,1);
+    assert.ok(a<=b&&b<=c);
+    assert.ok(Math.max(b-a,c-b)<1e-7);
+  }
+  assert.equal(glyphSize(.5,1),0);
+  assert.ok(glyphSize(.500000001,1)<1e-8);
+});
+
+test('published examples that were hidden within one class now have visible movement in either direction', () => {
+  for (const [a,b] of [[8.5093917847,5.4997940063],[111.66,63.20],[95.83,179.11]]) {
+    assert.notEqual(glyphSize(a,100),glyphSize(b,100));
+    assert.ok(Math.abs(glyphSize(a,100)-glyphSize(b,100))>2,
+      'Formerly frozen examples move by more than two pixels at a 100px cell spacing');
+    const sizes=[0,.25,.5,.75,1].map(t=>interpolateGlyph(a,b,t,100).size);
+    for (let i=1;i<sizes.length;i++) assert.ok((sizes[i]-sizes[i-1])*Math.sign(b-a)>0);
+  }
 });
 
 test('glyph transitions preserve exact observation endpoints and fixed-baseline direction', () => {
@@ -76,22 +89,22 @@ test('glyph transitions preserve exact observation endpoints and fixed-baseline 
   }
   const decreasingPositive=interpolateGlyph(7,1,.5,10);
   assert.equal(decreasingPositive.sign,1, 'A declining positive change remains an increase against the fixed baseline');
-  near(decreasingPositive.size,(5.5+2.6)/2);
+  near(decreasingPositive.size,glyphSize(4,10));
 });
 
 test('opposite directions shrink to zero at the actual neutral crossing then grow on the other side', () => {
-  near(interpolateGlyph(3,-7,.1,10).size,4*(2-.5)/(3-.5));
+  near(interpolateGlyph(3,-7,.1,10).size,glyphSize(2,10));
   for (const t of [.25,.3,.35]) {
     const shape=interpolateGlyph(3,-7,t,10);
     assert.equal(shape.sign,0); assert.equal(shape.size,0);
   }
   const emerging=interpolateGlyph(3,-7,.4,10);
   near(emerging.delta,-1); assert.equal(emerging.sign,-1);
-  near(emerging.size,5.5*(1-.5)/(7-.5));
+  near(emerging.size,glyphSize(-1,10));
   assert.ok(interpolateGlyph(3,-7,.25-1e-8,10).size < 1e-6);
   assert.ok(interpolateGlyph(3,-7,.35+1e-8,10).size < 1e-6);
   assert.equal(interpolateGlyph(0,2,.25,10).size,0);
-  near(interpolateGlyph(0,2,.5,10).size,2.6*(1-.5)/(2-.5));
+  near(interpolateGlyph(0,2,.5,10).size,glyphSize(1,10));
   assert.equal(interpolateGlyph(2,0,.75,10).size,0);
   assert.equal(interpolateGlyph(-.4,.4,.6,10).size,0);
 });
@@ -105,7 +118,7 @@ test('glyph transition clamping and invalid input cannot produce invalid shapes'
     assert.deepEqual(interpolateGlyph(2,invalid,.5,10),{delta:0,sign:0,size:0});
   }
   for (const step of [0,-1,NaN,Infinity]) assert.equal(interpolateGlyph(2,3,.5,step).size,0);
-  const same=interpolateGlyph(2,2,.4,10); near(same.delta,2); near(same.size,2.6);
+  const same=interpolateGlyph(2,2,.4,10); near(same.delta,2); near(same.size,glyphSize(2,10));
 });
 
 test('observation reads the fixed first baseline and conserves observed area rather than counting cells', () => {
@@ -118,6 +131,19 @@ test('observation reads the fixed first baseline and conserves observed area rat
   assert.equal(end.areas.gain + end.areas.loss + end.areas.neutral, end.areas.total);
   assert.equal(observation(data, 2018).cells[1].from, 10, 'The baseline does not advance to the previous observation');
   assert.throws(() => observation(data, 2019), /unavailable/);
+});
+
+test('an explicitly selected actual baseline changes the comparison without changing source values or geometry', () => {
+  const data=freeze(grid()),before=structuredClone(data),view=observation(data,2023,2018);
+  assert.equal(view.baseline,2018);
+  assert.deepEqual(view.cells.map(c=>[c.from,c.to,c.delta]),[[1,2,1],[9,8,-1],[5.25,5.5,.25]]);
+  assert.deepEqual(view.cells.map(c=>[c.id,c.x,c.y,c.area_m2,c.districts]),data.cells.map(c=>[c.id,c.x,c.y,c.area_m2,c.districts]));
+  assert.deepEqual(observation(data,2018,2018).cells.map(c=>c.delta),[0,0,0]);
+  const reverse=observation(data,2018,2023);
+  view.cells.forEach((cell,i)=>near(reverse.cells[i].delta,-cell.delta));
+  assert.throws(()=>observation(data,2023,2017),/unavailable/);
+  assert.throws(()=>observation(data,2017,2018),/unavailable/);
+  assert.deepEqual(data,before);
 });
 
 test('zero is observed data while absent, null and incomplete observations cannot become neutral cells', () => {
