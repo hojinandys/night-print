@@ -53,9 +53,9 @@ const attachedTraceShader = `
   }
 `;
 // Comparison colors share a fixed radiance-difference scale across cities and
-// observations. Fine engraving and grain remain material, not measured detail.
+// observations. Sparse contours encode actual change, while grain is material.
 function surfaceMaterial() {
-  const material = new THREE.MeshStandardMaterial({ color: new THREE.Color(.018, .014, .009), metalness: .68, roughness: .34, envMapIntensity: .075, side: THREE.DoubleSide });
+  const material = new THREE.MeshStandardMaterial({ color: new THREE.Color(.018, .019, .021), metalness: .62, roughness: .40, envMapIntensity: .06, side: THREE.DoubleSide });
   material.onBeforeCompile = shader => {
     shader.uniforms.uTrace = traceUniform;
     shader.vertexShader = vertexData + '\n' + shader.vertexShader;
@@ -77,28 +77,45 @@ function surfaceMaterial() {
       float edge=exp(-abs(tracePattern(vRelief.xy)-coverage)/.075);
       float retreat = (1.0 - exp(-max(0.0,vLight.z) / .035)) * uTrace * (.04 + edge*.18);
       float grain = fract(sin(dot(vRelief.xy, vec2(127.1,311.7))) * 43758.5453);
-      float linePhase = vMaterialHeight / .055;
-      float lineDistance = abs(fract(linePhase + .5) - .5);
-      float engraving = 1.0 - smoothstep(.045, .045 + max(fwidth(linePhase)*.65,.025), lineDistance);
+
       diffuseColor.rgb *= .86 + grain * .19;
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.07,.036,.011), memory*.18 + rise*.10);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.020,.042,.065), retreat*.32);
-      diffuseColor.rgb += engraving * vec3(.048,.052,.060) * (.28 + memory*.06);
-      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.38,.15,.023),gaining*.88);
-      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.015,.12,.31),losing*.88);
+      diffuseColor.rgb *= 1.0 + memory*.10 + rise*.08;
+      diffuseColor.rgb *= 1.0 - retreat*.08;
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.65,.23,.012),gaining*.96);
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.008,.15,.60),losing*.96);
+    `);
+    // Memory remains attached to the surface as a restrained neutral sheen;
+    // it must not repaint a current decrease or a small change as gold.
+    shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
+      #include <roughnessmap_fragment>
+      roughnessFactor = clamp(roughnessFactor - memory*.045 - rise*.025 + retreat*.025, .33, .46);
     `);
     shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
       #include <emissivemap_fragment>
-      totalEmissiveRadiance += vec3(.8,.29,.035) * memory * .06;
-      totalEmissiveRadiance += vec3(1.8,.73,.11) * rise * .11;
-      totalEmissiveRadiance += vec3(.055,.13,.18) * retreat * .12;
-      totalEmissiveRadiance += vec3(1.,.36,.035)*gaining*.40 + vec3(.025,.33,.85)*losing*.36;
-      vec3 engravedLight = mix(vec3(.30,.33,.37),vec3(1.,.55,.10),gaining);
-      engravedLight = mix(engravedLight,vec3(.10,.64,1.),losing);
-      totalEmissiveRadiance += engraving * engravedLight * (.11 + memory*.05 + changed*.27 + rise*.22);
+      totalEmissiveRadiance += vec3(.012) * (memory*.35 + rise*.25);
+      totalEmissiveRadiance += vec3(1.,.25,.002)*gaining*.22 + vec3(.008,.32,1.)*losing*.18;
+    `);
+    // Preserve physical relief shading while retaining the data hue after
+    // the filmic tone mapper. Specular white must not erase the sign of change.
+    shader.fragmentShader = shader.fragmentShader.replace('#include <colorspace_fragment>', `
+      #include <colorspace_fragment>
+      float reliefLuma = dot(gl_FragColor.rgb,vec3(.2126,.7152,.0722));
+      float reliefShade = .68 + .62 * smoothstep(.03,.90,reliefLuma);
+      vec3 dataInk = mix(vec3(48.,48.,51.)/255., deltaRadiance > 0.0 ? vec3(1.,.647,.118) : vec3(.102,.533,1.), strength);
+      float sheen = pow(clamp(reliefLuma,0.,1.),5.)*.055;
+      // Sparse contours are actual |radiance difference| = 2, 5, 10.
+      // They do not trace display height and are not yearly layers.
+      float contourDistance = min(abs(amount-2.),min(abs(amount-5.),abs(amount-10.)));
+      float contourWidth = clamp(fwidth(amount)*.65,.02,.25);
+      float changeContour = amount > .5 ? 1. - smoothstep(contourWidth,contourWidth*2.0,contourDistance) : 0.;
+      vec3 contourInk = deltaRadiance > 0. ? vec3(1.,.82,.42) : vec3(.45,.77,1.);
+      vec3 encodedColor = dataInk * reliefShade + vec3(sheen) + contourInk*changeContour*.16;
+      // Compress the whole RGB vector together to preserve hue in highlights.
+      float peakChannel = max(encodedColor.r,max(encodedColor.g,encodedColor.b));
+      gl_FragColor.rgb = encodedColor / max(1.,peakChannel);
     `);
   };
-  material.customProgramCacheKey = () => 'night-print-quantified-radiance-3';
+  material.customProgramCacheKey = () => 'night-print-quantified-fields-8';
   return material;
 }
 function createSurface(snapshot, base) {
@@ -112,7 +129,7 @@ function createSurface(snapshot, base) {
     foundation.setIndex(new THREE.BufferAttribute(base.base_triangles,1));
     if(base.base_normals) foundation.setAttribute('normal',new THREE.BufferAttribute(base.base_normals.slice(),3));
     else foundation.computeVertexNormals();
-    const plinth = new THREE.Mesh(foundation,new THREE.MeshStandardMaterial({color:new THREE.Color(.0015,.0018,.0022),metalness:0,roughness:.96,envMapIntensity:0,flatShading:true,side:THREE.DoubleSide}));
+    const plinth = new THREE.Mesh(foundation,new THREE.MeshStandardMaterial({color:new THREE.Color(.0006,.0007,.0009),metalness:0,roughness:.96,envMapIntensity:0,flatShading:true,side:THREE.DoubleSide}));
     plinth.castShadow=true;plinth.receiveShadow=true;plinth.scale.z=2.4;group.add(plinth);
   }
   return { group, body, snapshot, index: snapshot.indices, crossfade: null };
@@ -182,7 +199,7 @@ function createBloom() {
   const glowScene = new THREE.Scene(); glowScene.background=new THREE.Color(0);
   const glowMaterial = new THREE.ShaderMaterial({uniforms:{uTrace:traceUniform},side:THREE.DoubleSide,toneMapped:false,
     vertexShader:`${vertexData}\nvoid main(){vLight=lightField;vRelief=position;vMaterialHeight=materialHeight;vChange=changeField;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader:`varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; varying vec2 vChange; uniform float uTrace; ${attachedTraceShader} void main(){float m=survivingCoat(vLight.x,vRelief.xy)*uTrace;float r=(1.-exp(-max(0.,vLight.y)/.035))*uTrace;float d=abs(fract(vMaterialHeight/.055+.5)-.5);float line=1.-smoothstep(.045,.045+max(fwidth(vMaterialHeight/.055)*.65,.025),d);gl_FragColor=vec4(vec3(1.,.43,.10)*(m*.15+r*.13)*line,1.);}` });
+    fragmentShader:`varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; varying vec2 vChange; uniform float uTrace; ${attachedTraceShader} void main(){float m=survivingCoat(vLight.x,vRelief.xy)*uTrace;float r=(1.-exp(-max(0.,vLight.y)/.035))*uTrace;gl_FragColor=vec4(vec3(.55)*(m*.012+r*.008),1.);}` });
   let glow;
   return {
     resize(width,height){size.set(Math.max(1,Math.round(width*.4)),Math.max(1,Math.round(height*.4))); targets.forEach(t=>t.setSize(size.x,size.y));},
@@ -209,13 +226,13 @@ function setup() {
   controls.minPolarAngle=.13;controls.maxPolarAngle=Math.PI*.48;controls.enablePan=false;
   controls.addEventListener('change',()=>{dirty=true;});
   const pmrem=new THREE.PMREMGenerator(renderer),room=new RoomEnvironment();scene.environment=pmrem.fromScene(room,.04).texture;scene.environmentIntensity=.16;room.dispose();pmrem.dispose();
-  scene.add(new THREE.HemisphereLight(0xbac8de,0x251605,.65));
+  scene.add(new THREE.HemisphereLight(0xcdd0d6,0x17191c,.65));
   const lamp=(color,intensity,position,cast=false)=>{
     const light=new THREE.DirectionalLight(color,intensity);light.position.set(...position);light.castShadow=cast;
     if(cast){light.shadow.mapSize.set(1536,1536);Object.assign(light.shadow.camera,{left:-15,right:15,top:15,bottom:-15,near:.1,far:55});light.shadow.bias=-.0002;light.shadow.normalBias=.018;light.shadow.radius=7;light.shadow.blurSamples=12;}
     scene.add(light,light.target);
   };
-  lamp(0xffd4a3,3.3,[-5,-2,10],true);lamp(0x94bde9,2.3,[3,8,10]);lamp(0xffdfa7,2.2,[8,0,6]);lamp(0xe4eef7,.85,[-2,-10,5]);
+  lamp(0xf4f4f4,3.3,[-5,-2,10],true);lamp(0xe8edf2,1.6,[3,8,10]);lamp(0xf4f4f4,2.0,[8,0,6]);lamp(0xe4e8ee,.75,[-2,-10,5]);
   const floor=new THREE.Mesh(new THREE.PlaneGeometry(200,200),new THREE.MeshBasicMaterial({map:charcoalGround(),toneMapped:false}));
   const shadow=new THREE.Mesh(new THREE.PlaneGeometry(200,200),new THREE.ShadowMaterial({opacity:.25,depthWrite:false}));
   floor.position.z=-.6;shadow.position.z=-.595;shadow.receiveShadow=true;scene.add(floor,shadow);
@@ -313,7 +330,7 @@ function syncLocationReading(reading){
   }
   for(const [id,node] of guidePaths){
     const entry=entries.find(item=>item.id===id),strength=entry?magnitudeStrength(entry.delta):0;
-    const target=entry?.delta>0?[223,157,48]:[48,143,213],base=[20,28,38];
+    const target=entry?.delta>0?[255,165,30]:[26,136,255],base=[48,48,51];
     node.style.fill=`rgb(${base.map((v,i)=>Math.round(v+(target[i]-v)*strength)).join(' ')})`;
     node.setAttribute('class',`guide-district${highlighted.has(id)?entry?.delta>0?' map-gain':' map-loss':''}${id===pinnedDistrict?' is-pinned':''}`);
     node.setAttribute('aria-pressed',String(id===pinnedDistrict));
@@ -330,7 +347,7 @@ function syncLocationReading(reading){
     $('gallery-area-text').textContent=`감소 ${summary.lower.toFixed(1)}% · 작은 차이 ${summary.small.toFixed(1)}% · 증가 ${summary.higher.toFixed(1)}%`;
   }
   $('gallery-scale').hidden=!reading;
-  $('gallery-height-key').textContent=reading?'높이 = 빛의 세기 · 색의 진하기 = 변화량':'높이는 빛의 세기입니다. 다음 관측부터 변화량을 봅니다.';
+  $('gallery-height-key').textContent=reading?'높이 = 빛의 세기 · 색면과 선 = 변화량':'높이는 빛의 세기입니다. 다음 관측부터 변화량을 봅니다.';
 
 }
 function positionGuide(){
