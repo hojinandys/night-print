@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import vm from 'node:vm';
 import { createSurfaceSequence } from '../dist/gallery-surface.mjs';
 import { createBaselineSequence, sampleBaselineMotion } from '../dist/gallery-baseline.mjs';
@@ -15,10 +16,18 @@ function actualFunction(name) {
 }
 const near = (a, b, tolerance = 1e-6) => assert.ok(Math.abs(a - b) <= tolerance, `${a} differs from ${b}`);
 
+function studySettings() {
+  const declarations = source.match(/^const studyHeightAtTen=[\s\S]+?(?=^const decreaseTexture=)/m)?.[0]; assert.ok(declarations);
+  const context = vm.createContext({});
+  vm.runInContext(`${declarations}\nglobalThis.settings={studyHeightAtTen,studyElevation,baselineHeightScale,reliefRatio};`, context);
+  return context.settings;
+}
+
 function harness(fixture = null) {
   const base = fixture?.base ?? { xy: new Float64Array([0, 0, 1, 0, 1, 1, 0, 1]), faces: new Uint32Array([0, 1, 2, 3]) };
   const frame = values => ({ z: new Float32Array(values.map(value => 2.8 * Math.log1p(value) / Math.log(101))) });
-  const model = createBaselineSequence(createSurfaceSequence(base, fixture?.frames ?? [frame([20, 20, 20, 20]), frame([30, 35, 15, 18])]));
+  const settings = studySettings();
+  const model = createBaselineSequence(createSurfaceSequence(base, fixture?.frames ?? [frame([20, 20, 20, 20]), frame([30, 35, 15, 18])]), { heightScale: settings.baselineHeightScale.value });
   const interaction = { coordinates: { system: 'original_relief_world_xy' }, districts: [{ id: 'a', name: '구역',
     polygons: [{ outer: [[.1, .2], [.9, .2], [.9, .8], [.1, .8], [.1, .2]], holes: [] }] }] };
   class Geometry {
@@ -40,7 +49,7 @@ function harness(fixture = null) {
   }, index: { array: initial.indices }, setIndex(index) { this.index = index; }, computeVertexNormals() {} };
   const context = vm.createContext({
     $, Float32Array, group, base, model, interaction, body: { geometry }, prepared: null, indexRef: null, boundaries: [],
-    progress: 0, decreasePin: null, names: { seoul: '서울' }, region: { id: 'seoul' },
+    progress: 0, decreasePin: null, reliefRatio: settings.reliefRatio, names: { seoul: '서울' }, region: { id: 'seoul' },
     renderer: { domElement: { dataset: {}, setAttribute() {} } },
     prepareDistrictBoundaries, updateDistrictBoundaries,
     dispose(line) { line.geometry.dispose(); line.material.dispose(); },
@@ -82,7 +91,7 @@ test('actual study draw updates the visible boundary heights during motion and a
 });
 
 test('the compiled study shader derives color from signed surface height on mixed-sign triangles', () => {
-  const baselineHeightScale = { value: 1.6 / Math.asinh(10) };
+  const baselineHeightScale = studySettings().baselineHeightScale;
   const context = vm.createContext({ baselineHeightScale, decreaseTexture: { value: {} }, decreaseDepth: { value: {} }, decreaseSize: { value: { x: 800, y: 600 } }, featherPixels: { value: 12 }, cameraRange: { value: { x: .1, y: 180 } }, traceUniform: { value: 0 }, vertexData: '', attachedTraceShader: '',
     THREE: { MeshStandardMaterial: class { constructor(options) { Object.assign(this, options); } }, Color: class {}, DoubleSide: 2 } });
   vm.runInContext(actualFunction('surfaceMaterial'), context);
@@ -311,6 +320,7 @@ test('the actual decrease mask keeps the signed surface depth and excludes all z
   assert.equal(mask.geometry, h.context.body.geometry); assert.equal(mask.matrixAutoUpdate, false);
   assert.equal(mask.frustumCulled, false); assert.equal(mask.material.depthWrite, true); assert.equal(mask.material.depthTest, true);
   assert.equal(mask.material.side, 2); assert.equal(mask.material.toneMapped, false);
+  assert.equal(mask.material.uniforms.uReliefRatio, h.context.reliefRatio);
   assert.match(mask.material.vertexShader, /vSignedHeight\s*=\s*position\.z/);
   assert.match(mask.material.vertexShader, /vec4\(position,\s*1\.0\)/, 'Mask projects the actual relief, not its zero-plane footprint');
   const condition = mask.material.fragmentShader.match(/if\(([^)]+)\)discard;/)?.[1]; assert.ok(condition);
@@ -318,9 +328,10 @@ test('the actual decrease mask keeps the signed surface depth and excludes all z
   for (const z of [-2, -1e-9]) assert.equal(discard(z), false);
   for (const z of [-0, 0, 1e-9, 2]) assert.equal(discard(z), true);
   const levelExpression = mask.material.fragmentShader.match(/float level\s*=\s*([^;]+);/)?.[1]; assert.ok(levelExpression);
-  const level = new Function('vSignedHeight', 'clamp', `return ${levelExpression};`), clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-  near(level(0, clamp), 0); near(level(-.225, clamp), .5); near(level(-.45, clamp), 1); near(level(-2, clamp), 1);
-  assert.ok(level(-1e-9, clamp) < 1e-7, 'Tiny current decreases cannot create an immediate fully transparent cutout');
+  const level = new Function('vSignedHeight', 'clamp', 'uReliefRatio', `return ${levelExpression};`), clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const ratio = h.context.reliefRatio.value;
+  near(level(0, clamp, ratio), 0); near(level(-.225 * ratio, clamp, ratio), .5); near(level(-.45 * ratio, clamp, ratio), 1); near(level(-2, clamp, ratio), 1);
+  assert.ok(level(-1e-9, clamp, ratio) < 1e-7, 'Tiny current decreases cannot create an immediate fully transparent cutout');
   assert.match(mask.material.fragmentShader, /gl_FragColor\s*=\s*vec4\(level,\s*0\.0,\s*0\.0,\s*1\.0\)/, 'Red holds current negative height while coverage remains exactly one');
 });
 
@@ -525,4 +536,120 @@ test('the actual animation loop refreshes overlap after playback and camera upda
     assert.equal(events.find(item => Array.isArray(item) && item[0] === 'mask')[1], context.progress);
   }
   assert.ok(context.progress > 0, 'A later mask sees the advanced current surface');
+});
+
+test('all six published editions retain observations, topology, color and mask strength under the same signed height compression', () => {
+  const settings = studySettings();
+  assert.equal(settings.studyHeightAtTen, 1.2); near(settings.reliefRatio.value, .75, 1e-12);
+  near(settings.baselineHeightScale.value, 1.2 / Math.asinh(10), 1e-12);
+  const expression = source.match(/const transformed=(createBaselineSequence[^;]+);/)?.[1]; assert.ok(expression);
+  const actualBuild = new Function('createBaselineSequence', 'createSurfaceSequence', 'fixed', 'from', 'to', 'baselineHeightScale', `return ${expression};`);
+  const context = vm.createContext({ ...settings, decreaseTexture: {}, decreaseDepth: {}, decreaseSize: {}, featherPixels: {}, cameraRange: {}, traceUniform: {}, vertexData: '', attachedTraceShader: '',
+    THREE: { MeshStandardMaterial: class {}, ShaderMaterial: class { constructor(options) { Object.assign(this, options); } }, Mesh: class { constructor(geometry, material) { Object.assign(this, { geometry, material }); } }, Color: class {}, DoubleSide: 2 },
+  });
+  vm.runInContext(`${actualFunction('surfaceMaterial')}\n${actualFunction('createDecreaseMask')}`, context);
+  const shader = { uniforms: {}, vertexShader: '#include <begin_vertex>', fragmentShader: '#include <color_fragment>\n#include <colorspace_fragment>' };
+  context.surfaceMaterial().onBeforeCompile(shader);
+  const q = shader.fragmentShader.match(/float q\s*=\s*([^;]+);/)?.[1], delta = shader.fragmentShader.match(/float deltaRadiance\s*=\s*([^;]+);/)?.[1]; assert.ok(q && delta);
+  const inverse = new Function('vRelief', 'uBaselineScale', `const q=${q};return ${delta.replace(/\bexp\(/g, 'Math.exp(')};`);
+  const mask = context.createDecreaseMask({}), levelExpression = mask.material.fragmentShader.match(/float level\s*=\s*([^;]+);/)?.[1]; assert.ok(levelExpression);
+  const maskLevel = new Function('vSignedHeight', 'uReliefRatio', 'clamp', `return ${levelExpression};`);
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const packet = path => {
+    const bytes = gunzipSync(readFileSync(path)), length = bytes.readUInt32LE(8), start = bytes.readUInt32LE(12);
+    const header = JSON.parse(bytes.subarray(16, 16 + length)), result = {};
+    for (const [name, spec] of Object.entries(header.arrays)) {
+      const Type = { float32: Float32Array, float64: Float64Array, uint32: Uint32Array }[spec.dtype];
+      result[name] = new Type(Uint8Array.from(bytes.subarray(start + spec.byte_offset, start + spec.byte_offset + spec.byte_length)).buffer);
+    }
+    return result;
+  };
+  let editions = 0, gains = 0, losses = 0;
+  for (const edition of ['../dist/', '../dist/recent/']) {
+    const root = new URL(edition, import.meta.url), manifest = JSON.parse(readFileSync(new URL('data/manifest.json', root)));
+    for (const region of manifest.regions) {
+      const fixed = packet(new URL(region.webgl.static_url, root));
+      const list = [...region.webgl.frames.absolute].sort((a, b) => a.year - b.year);
+      const frames = [list[0], list.at(-1)].map(item => packet(new URL(item.url, root)));
+      const rawBefore = structuredClone({ fixed, frames });
+      const prior = createBaselineSequence(createSurfaceSequence(fixed, frames));
+      const model = actualBuild(createBaselineSequence, createSurfaceSequence, fixed, frames[0], frames[1], settings.baselineHeightScale);
+      assert.ok(model, `${edition} ${region.id}`); near(prior.heightScale, 1.6 / Math.asinh(10), 1e-12);
+      near(model.heightScale / prior.heightScale, .75, 1e-12);
+      for (let endpoint = 0; endpoint < 2; endpoint++) {
+        const current = model.snapshots[endpoint], old = prior.snapshots[endpoint];
+        for (const field of ['deltaRadiance', 'gain', 'loss', 'observed', 'indices']) assert.deepEqual(current[field], old[field], `${region.id} ${field}`);
+        assert.deepEqual(current.indices, frames[endpoint].triangles);
+      }
+      let previous = model.snapshots[0].z;
+      for (const progress of [0, .15, .5, .85, 1]) {
+        const current = sampleBaselineMotion(model.motions[0], progress), old = sampleBaselineMotion(prior.motions[0], progress);
+        for (const field of ['deltaRadiance', 'gain', 'loss', 'observed', 'indices']) assert.deepEqual(current[field], old[field]);
+        const indexed = new Set(current.indices);
+        for (let i = 0; i < model.count; i++) {
+          assert.equal(current.positions[i * 3], old.positions[i * 3]); assert.equal(current.positions[i * 3 + 1], old.positions[i * 3 + 1]);
+          near(current.z[i], old.z[i] * .75, 5e-7 * Math.max(1, Math.abs(old.z[i])));
+          if (!current.observed[i]) { assert.ok(!indexed.has(i)); assert.equal(current.z[i], 0); continue; }
+          near(inverse({ z: current.z[i] }, shader.uniforms.uBaselineScale.value), current.deltaRadiance[i], Math.max(2e-5, Math.abs(current.deltaRadiance[i]) * 1e-6));
+          if (current.z[i] < 0) near(maskLevel(current.z[i], mask.material.uniforms.uReliefRatio.value, clamp), clamp(-old.z[i] / .45, 0, 1), 1e-6);
+          const end = model.snapshots[1].z[i];
+          if (end > 0) assert.ok(current.z[i] >= previous[i]);
+          if (end < 0) assert.ok(current.z[i] <= previous[i]);
+          if (progress === 1) { if (end > 0) gains++; if (end < 0) losses++; }
+        }
+        previous = current.z;
+      }
+      assert.ok(model.snapshots[0].z.every(value => value === 0));
+      assert.deepEqual({ fixed, frames }, rawBefore); editions++;
+    }
+  }
+  assert.equal(editions, 6); assert.ok(gains > 100 && losses > 100, 'Published fixtures exercise both signed directions');
+});
+
+test('the actual fit keeps every region at the same elevation and restores Jeju/mobile view offsets without rescaling data', () => {
+  const h = harness(), settings = studySettings();
+  class Vector3 {
+    constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); }
+    set(x, y, z) { Object.assign(this, { x, y, z }); return this; }
+    copy(value) { return this.set(value.x, value.y, value.z); }
+    addScaledVector(value, amount) { this.x += value.x * amount; this.y += value.y * amount; this.z += value.z * amount; return this; }
+  }
+  let size = { width: 1600, height: 1034 };
+  const context = vm.createContext({ model: h.model, studyElevation: settings.studyElevation, region: { id: 'seoul' }, host: { getBoundingClientRect: () => size },
+    group: { position: new Vector3() }, camera: { fov: 36, aspect: 1.5, position: new Vector3(), view: null,
+      setViewOffset(...values) { this.view = values; }, clearViewOffset() { this.view = null; }, updateProjectionMatrix() {},
+    }, controls: { target: new Vector3(), update() {} },
+    THREE: { Vector3, Sphere: class {}, MathUtils: { degToRad: degrees => degrees * Math.PI / 180 },
+      Box3: class { expandByPoint() {} getCenter(result) { return result.set(.5, .5, 0); } getBoundingSphere(result) { result.radius = 2; return result; } },
+    },
+  });
+  const before = structuredClone(h.model);
+  vm.runInContext(actualFunction('fit'), context);
+  for (const [width, height] of [[1600, 1034], [390, 844], [700, 844], [1600, 1034]]) {
+    size = { width, height }; context.camera.aspect = width / height;
+    let referenceDistance = null;
+    for (const id of ['jeju', 'seoul', 'busan']) {
+      context.region.id = id; context.fit();
+      const position = context.camera.position, distance = Math.hypot(position.x, position.y, position.z);
+      near(Math.atan2(position.z, Math.hypot(position.x, position.y)) * 180 / Math.PI, 66, 1e-10);
+      if (referenceDistance === null) referenceDistance = distance; else assert.equal(distance, referenceDistance);
+      const offset = (width < 700 ? -40 : 0) + (id === 'jeju' ? height * .08 : 0);
+      if (offset) assert.deepEqual(context.camera.view, [width, height, 0, offset, width, height]);
+      else assert.equal(context.camera.view, null, 'Leaving Jeju or returning to desktop clears a previous offset');
+      assert.equal(context.group.position.z, 0); assert.equal(context.controls.target.z, 0);
+    }
+  }
+  assert.deepEqual(h.model, before);
+});
+
+test('the actual decrease pin follows the compressed surface with its original visibility threshold', () => {
+  const h = harness(), ratio = h.context.reliefRatio.value, vertex = 2;
+  const endpoint = { z: 0 }, tip = { position: { z: 0 }, visible: false };
+  h.context.decreasePin = { index: vertex, tip, shaft: { geometry: { attributes: { position: { setZ(index, z) { assert.equal(index, 1); endpoint.z = z; } } } } } };
+  for (const [oldHeight, visible] of [[0, false], [-.119, false], [-.121, true], [-.8, true]]) {
+    const value = sampleBaselineMotion(h.model.motions[0], .5);
+    value.positions[vertex * 3 + 2] = value.z[vertex] = oldHeight * ratio;
+    h.context.draw(value);
+    assert.equal(tip.visible, visible); assert.equal(tip.position.z, value.z[vertex]); assert.equal(endpoint.z, value.z[vertex]);
+  }
 });

@@ -11,7 +11,10 @@ import { LineSegmentsGeometry } from './vendor/LineSegmentsGeometry.js';
 import { LineMaterial } from './vendor/LineMaterial.js';
 
 const $=id=>document.getElementById(id),host=$('study-canvas');
-const baselineHeightScale={value:1.6/Math.asinh(10)};
+// One signed display scale for both directions and every region.
+const studyHeightAtTen=1.2,studyElevation=66;
+const baselineHeightScale={value:studyHeightAtTen/Math.asinh(10)};
+const reliefRatio={value:studyHeightAtTen/1.6};
 const decreaseTexture={value:null},decreaseDepth={value:null},decreaseSize={value:new THREE.Vector2(1,1)};
 const featherPixels={value:12},cameraRange={value:new THREE.Vector2(.1,180)};
 const traceUniform={value:0}; // No legacy absolute-height memory in this study.
@@ -136,16 +139,16 @@ function surfaceMaterial(ghost=false) {
       gl_FragColor.a=1.0-.72*reveal;`:''}
     `);
   };
-  material.customProgramCacheKey = () => ghost?'night-print-blue-through-veil-2':'night-print-fixed-baseline-study-7';
+  material.customProgramCacheKey = () => ghost?'night-print-balanced-view-1':'night-print-fixed-baseline-study-8';
   return material;
 }
 
 function createDecreaseMask(geometry){
-  const material=new THREE.ShaderMaterial({depthWrite:true,depthTest:true,side:THREE.DoubleSide,toneMapped:false,
+  const material=new THREE.ShaderMaterial({uniforms:{uReliefRatio:reliefRatio},depthWrite:true,depthTest:true,side:THREE.DoubleSide,toneMapped:false,
     vertexShader:`varying float vSignedHeight;
       void main(){vSignedHeight=position.z;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
-    fragmentShader:`varying float vSignedHeight;
-      void main(){if(vSignedHeight>=0.0)discard;float level=clamp(-vSignedHeight/.45,0.0,1.0);gl_FragColor=vec4(level,0.0,0.0,1.0);}`});
+    fragmentShader:`varying float vSignedHeight;uniform float uReliefRatio;
+      void main(){if(vSignedHeight>=0.0)discard;float level=clamp(-vSignedHeight/(.45*uReliefRatio),0.0,1.0);gl_FragColor=vec4(level,0.0,0.0,1.0);}`});
   const mask=new THREE.Mesh(geometry,material);mask.frustumCulled=false;mask.matrixAutoUpdate=false;
   return mask;
 }
@@ -228,7 +231,7 @@ function draw(value){
  if(geometry.index.array!==value.indices)geometry.setIndex(new THREE.BufferAttribute(value.indices,1));geometry.computeVertexNormals();
  const snapshot=model.snapshots.find(item=>item.indices===value.indices);if(snapshot)refreshBoundary(snapshot);
  if(prepared){updateDistrictBoundaries(prepared,value.positions);for(const {line:stroke} of boundaries)stroke.geometry.attributes.instanceStart.data.needsUpdate=true;}
- if(decreasePin){const z=value.z[decreasePin.index];const positions=decreasePin.shaft.geometry.attributes.position;positions.setZ(1,z);positions.needsUpdate=true;decreasePin.tip.position.z=z;decreasePin.tip.visible=Math.abs(z)>.12;}
+ if(decreasePin){const z=value.z[decreasePin.index];const positions=decreasePin.shaft.geometry.attributes.position;positions.setZ(1,z);positions.needsUpdate=true;decreasePin.tip.position.z=z;decreasePin.tip.visible=Math.abs(z)>.12*reliefRatio.value;}
  $('study-progress').value=Math.round(progress*1000);$('study-phase').textContent=progress===0?'출발선 · 첫 관측과의 차이는 아직 없습니다':progress===1?'변화가 남은 표면':'같은 자리의 빛이 형태로 바뀝니다';
  renderer.domElement.dataset.progress=String(progress);renderer.domElement.dataset.region=region.id;
  renderer.domElement.setAttribute('aria-label',`${names[region.id]} 첫 관측 대비 빛 변화 입체. 기준보다 늘어난 곳은 위로, 줄어든 곳은 아래로 움직입니다.`);
@@ -244,14 +247,18 @@ function projectLabels(){
   item.node.hidden=!chosen||point.z< -1||point.z>1;if(!chosen)continue;placed.push(chosen);item.node.style.transform=`translate(${ax}px,${chosen.b}px) translate(-50%,-100%)`;
  }
 }
-function fit(){if(!model)return;const bounds=new THREE.Box3();for(const snapshot of model.snapshots)for(let i=0;i<snapshot.z.length;i++)if(snapshot.observed[i])bounds.expandByPoint(new THREE.Vector3(snapshot.positions[i*3],snapshot.positions[i*3+1],snapshot.z[i]));
+function fit(){if(!model)return;
+ // Shift the full Jeju composition upward without moving islands or cropping data.
+ const {width,height}=host.getBoundingClientRect(),offsetY=(width<700?-40:0)+(region?.id==='jeju'?height*.08:0);
+ if(offsetY)camera.setViewOffset(width,height,0,offsetY,width,height);else camera.clearViewOffset();camera.updateProjectionMatrix();
+ const bounds=new THREE.Box3();for(const snapshot of model.snapshots)for(let i=0;i<snapshot.z.length;i++)if(snapshot.observed[i])bounds.expandByPoint(new THREE.Vector3(snapshot.positions[i*3],snapshot.positions[i*3+1],snapshot.z[i]));
  const center=bounds.getCenter(new THREE.Vector3());group.position.set(-center.x,-center.y,0);const radius=bounds.getBoundingSphere(new THREE.Sphere()).radius;
  const vfov=THREE.MathUtils.degToRad(camera.fov),hfov=2*Math.atan(Math.tan(vfov/2)*camera.aspect),distance=radius/Math.sin(Math.min(vfov,hfov)/2)*.93;
- controls.target.set(0,0,0);camera.position.copy(controls.target).addScaledVector(new THREE.Vector3(0,-1.25,2).normalize(),distance);controls.minDistance=distance*.45;controls.maxDistance=distance*1.7;controls.update();}
+ controls.target.set(0,0,0);camera.position.copy(controls.target).addScaledVector(new THREE.Vector3(0,-Math.cos(THREE.MathUtils.degToRad(studyElevation)),Math.sin(THREE.MathUtils.degToRad(studyElevation))),distance);controls.minDistance=distance*.45;controls.maxDistance=distance*1.7;controls.update();}
 async function load(id){const request=++generation;playing=false;$('study-status').textContent='실제 관측으로 변화 표면을 만들고 있습니다.';
  try{const selected=manifest.regions.find(r=>r.id===id),frames=[...selected.webgl.frames.absolute].sort((a,b)=>a.year-b.year),first=frames[0],last=frames.at(-1);
   const [fixed,from,to,geography]=await Promise.all([packet(selected.webgl.static_url),packet(first.url),packet(last.url),fetch(selected.interaction_url).then(r=>{if(!r.ok)throw Error('Geography unavailable');return r.json();})]);if(request!==generation)return;
-  const transformed=createBaselineSequence(createSurfaceSequence(fixed,[from,to]));if(!transformed)throw Error('Cannot compare the same observed coverage');
+  const transformed=createBaselineSequence(createSurfaceSequence(fixed,[from,to]),{heightScale:baselineHeightScale.value});if(!transformed)throw Error('Cannot compare the same observed coverage');
   if(group){scene.remove(group);dispose(group);}group=new THREE.Group();scene.add(group);model=transformed;baselineHeightScale.value=model.heightScale;base=fixed;interaction=geography;region=selected;guide=locationGuide(base,selected.webgl.district_anchors,id);sample={};indexRef=null;prepared=null;boundaries=[];
   const initial=model.snapshots[0],geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(initial.positions.slice(),3).setUsage(THREE.DynamicDrawUsage));geometry.setIndex(new THREE.BufferAttribute(initial.indices,1));
   geometry.setAttribute('lightField',new THREE.BufferAttribute(new Float32Array(initial.z.length*3),3));geometry.setAttribute('materialHeight',new THREE.BufferAttribute(initial.z.slice(),1).setUsage(THREE.DynamicDrawUsage));geometry.setAttribute('changeField',new THREE.BufferAttribute(new Float32Array(initial.z.length*2),2).setUsage(THREE.DynamicDrawUsage));geometry.computeVertexNormals();
@@ -281,7 +288,7 @@ async function load(id){const request=++generation;playing=false;$('study-status
   document.querySelectorAll('[data-region]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.region===id)));$('study-status').textContent='';fit();setProgress(reduced.matches?1:0);playing=!reduced.matches;lastTime=null;$('study-replay').textContent=playing?'멈춰 보기':'변화 다시 보기';
  }catch(error){console.error('Change study unavailable',error);$('study-status').textContent='같은 관측 범위를 비교할 수 없어 이 시안을 표시하지 못했습니다.';}
 }
-new ResizeObserver(()=>{const {width,height}=host.getBoundingClientRect();renderer.setSize(width,height,false);resizeDecreaseMask();camera.aspect=width/height;if(width<700)camera.setViewOffset(width,height,0,-40,width,height);else camera.clearViewOffset();camera.updateProjectionMatrix();fit();}).observe(host);
+new ResizeObserver(()=>{const {width,height}=host.getBoundingClientRect();renderer.setSize(width,height,false);resizeDecreaseMask();camera.aspect=width/height;camera.updateProjectionMatrix();fit();}).observe(host);
 $('study-replay').addEventListener('click',()=>{if(!model)return;if(playing){playing=false;$('study-replay').textContent='계속 보기';}else{if(progress>=1)setProgress(0);playing=true;lastTime=null;$('study-replay').textContent='멈춰 보기';}});
 $('study-baseline').addEventListener('click',()=>{if(!model)return;playing=false;setProgress(0);$('study-replay').textContent='변화 보기';});
 $('study-progress').addEventListener('input',()=>{if(!model)return;playing=false;setProgress(Number($('study-progress').value)/1000);$('study-replay').textContent=progress>=1?'변화 다시 보기':'계속 보기';});
