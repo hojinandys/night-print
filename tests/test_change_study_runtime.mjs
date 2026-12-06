@@ -83,7 +83,7 @@ test('actual study draw updates the visible boundary heights during motion and a
 
 test('the compiled study shader derives color from signed surface height on mixed-sign triangles', () => {
   const baselineHeightScale = { value: 1.6 / Math.asinh(10) };
-  const context = vm.createContext({ baselineHeightScale, decreaseTexture: { value: {} }, decreaseDepth: { value: {} }, decreaseSize: { value: { x: 800, y: 600 } }, traceUniform: { value: 0 }, vertexData: '', attachedTraceShader: '',
+  const context = vm.createContext({ baselineHeightScale, decreaseTexture: { value: {} }, decreaseDepth: { value: {} }, decreaseSize: { value: { x: 800, y: 600 } }, featherPixels: { value: 12 }, cameraRange: { value: { x: .1, y: 180 } }, traceUniform: { value: 0 }, vertexData: '', attachedTraceShader: '',
     THREE: { MeshStandardMaterial: class { constructor(options) { Object.assign(this, options); } }, Color: class {}, DoubleSide: 2 } });
   vm.runInContext(actualFunction('surfaceMaterial'), context);
   const material = context.surfaceMaterial(), shader = { uniforms: {}, vertexShader: '#include <begin_vertex>', fragmentShader: [
@@ -212,7 +212,8 @@ test('the actual group disposer releases shared relief/datum geometry and shared
 test('only positive fragments in front of observed negative relief enter the shared translucent pass', () => {
   const baselineHeightScale = { value: 1.6 / Math.asinh(10) };
   const decreaseTexture = { value: {} }, decreaseDepth = { value: {} }, decreaseSize = { value: { x: 1600, y: 1200 } };
-  const context = vm.createContext({ decreaseTexture, decreaseDepth, decreaseSize, baselineHeightScale, traceUniform: { value: 0 }, vertexData: '', attachedTraceShader: '',
+  const featherPixels = { value: 12 }, cameraRange = { value: { x: .1, y: 180 } };
+  const context = vm.createContext({ decreaseTexture, decreaseDepth, decreaseSize, featherPixels, cameraRange, baselineHeightScale, traceUniform: { value: 0 }, vertexData: '', attachedTraceShader: '',
     THREE: { MeshStandardMaterial: class { constructor(options) { Object.assign(this, options); } }, Color: class {}, DoubleSide: 2,
       Mesh: class { constructor(geometry, material) { Object.assign(this, { geometry, material }); } } },
   });
@@ -224,46 +225,73 @@ test('only positive fragments in front of observed negative relief enter the sha
     material.onBeforeCompile(shader);
     assert.equal(shader.uniforms.uDecreaseTexture, decreaseTexture); assert.equal(shader.uniforms.uDecreaseDepth, decreaseDepth);
     assert.equal(shader.uniforms.uDecreaseSize, decreaseSize); assert.equal(shader.uniforms.uBaselineScale, baselineHeightScale);
+    assert.equal(shader.uniforms.uFeatherPixels, featherPixels); assert.equal(shader.uniforms.uCameraRange, cameraRange);
+    const distanceExpression = shader.fragmentShader.match(/float viewDistance\(float depth\)\{return ([^;]+);\}/)?.[1];
+    const separationExpression = shader.fragmentShader.match(/float separation\s*=\s*([^;]+);/)?.[1];
     const overlap = shader.fragmentShader.match(/bool obscuresDecrease\s*=\s*([^;]+);/)?.[1];
     const condition = shader.fragmentShader.match(/if\((!?obscuresDecrease)\)discard;/)?.[1];
-    assert.ok(overlap && condition);
-    const discard = new Function('vRelief', 'negativeCoverage', 'gl_FragCoord', 'negativeDepth', `const obscuresDecrease = ${overlap}; return ${condition};`);
+    assert.ok(overlap && condition && distanceExpression && separationExpression);
+    const viewDistance = new Function('depth', 'uCameraRange', `return ${distanceExpression};`);
+    for (const range of [{ x: .1, y: 180 }, { x: 1, y: 1000 }]) {
+      near(viewDistance(0, range), range.x); near(viewDistance(1, range), range.y, 1e-8);
+      for (const distance of [2, 5, 10, 100]) {
+        const depth = range.y / (range.y - range.x) - range.y * range.x / ((range.y - range.x) * distance);
+        near(viewDistance(depth, range), distance, 1e-8);
+      }
+    }
+    const discard = new Function('vRelief', 'negativeCoverage', 'gl_FragCoord', 'negativeDepth', 'viewDistance', `const separation = ${separationExpression}; const obscuresDecrease = ${overlap}; return ${condition};`);
     for (const derivative of shader.fragmentShader.matchAll(/\bfwidth\(/g)) {
       assert.ok(derivative.index < shader.fragmentShader.search(/\bdiscard\s*;/), 'Overlap discard follows surface derivatives');
     }
     assert.match(shader.fragmentShader, /screenUV\s*=\s*gl_FragCoord\.xy\s*\/\s*uDecreaseSize/);
-    assert.match(shader.fragmentShader, /negativeCoverage\s*=\s*texture2D\(uDecreaseTexture,screenUV\)\.a/);
+    assert.match(shader.fragmentShader, /negativeCoverage\s*=\s*texelFetch\(uDecreaseTexture,ivec2\(gl_FragCoord\.xy\),0\)\.a/);
     assert.match(shader.fragmentShader, /negativeDepth\s*=\s*texture2D\(uDecreaseDepth,screenUV\)\.r/);
-    return { material, shader, visible: (z, coverage, front, behind) => !discard({ z }, coverage, { z: front }, behind) };
+    return { material, shader, visible: (z, coverage, front, behind) => !discard({ z }, coverage, { z: front }, behind, depth => viewDistance(depth, cameraRange.value)) };
   });
   const [opaque, ghost] = passes;
   assert.equal(opaque.material.transparent, false); assert.equal(opaque.material.depthWrite, true);
   assert.equal(ghost.material.transparent, true); assert.equal(ghost.material.depthWrite, false);
   assert.notEqual(opaque.material.customProgramCacheKey(), ghost.material.customProgramCacheKey());
   const alphaExpression = ghost.shader.fragmentShader.match(/gl_FragColor\.a\s*=\s*([^;]+);/)?.[1];
-  assert.ok(alphaExpression);
-  const alpha = new Function('neighbors', 'mix', `return ${alphaExpression};`), mix = (a, b, t) => a + (b - a) * t;
-  let previous = 1;
-  for (let neighbors = 0; neighbors <= 4; neighbors++) {
-    const opacity = alpha(neighbors, mix); assert.ok(opacity > 0 && opacity < 1 && opacity <= previous); previous = opacity;
+  const revealExpression = ghost.shader.fragmentShader.match(/float reveal\s*=\s*([^;]+);/)?.[1];
+  const featherExpression = ghost.shader.fragmentShader.match(/float edgeFeather\s*=\s*([^;]+);/)?.[1];
+  assert.ok(alphaExpression && revealExpression && featherExpression);
+  const smoothstep = (a, b, value) => { const t = Math.max(0, Math.min(1, (value - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const opacity = new Function('support', 'negativeLevel', 'separation', 'smoothstep', `const edgeFeather = ${featherExpression}; const reveal = ${revealExpression}; return ${alphaExpression};`);
+  const alpha = (support, level, distance) => opacity(support, level, distance, smoothstep);
+  near(alpha(1, 1, 1), .28);
+  for (const support of [0, .1, .5]) assert.equal(alpha(support, 1, 1), 1, 'Mask boundary retains opaque gold');
+  assert.equal(alpha(1, 0, 1), 1, 'An infinitesimal decrease starts from opaque material');
+  assert.equal(alpha(1, 1, 0), 1, 'Touching front/back surfaces start from opaque material');
+  assert.ok(alpha(1, .001, 1) > .99999); assert.ok(alpha(1, 1, .0001) > .99999);
+  for (let dimension = 0; dimension < 3; dimension++) {
+    let previous = 1;
+    for (let step = 0; step <= 1000; step++) {
+      const values = [1, 1, 1]; values[dimension] = step / 1000;
+      const value = alpha(...values);
+      assert.ok(value >= .28 - 1e-12 && value <= 1);
+      assert.ok(value <= previous + 1e-12 && previous - value < .005, 'Each input changes opacity continuously and monotonically');
+      previous = value;
+    }
   }
-  assert.ok(alpha(4, mix) <= .25 && alpha(0, mix) > .5, 'Only the interior thins strongly; the actual gold edge remains visible');
+  assert.match(ghost.shader.fragmentShader, /negativeLevel\s*=\s*texelFetch\(uDecreaseTexture,ivec2\(gl_FragCoord\.xy\),0\)\.r/);
   const cases = [
-    { z: 1, coverage: 0, depth: .1, obscures: false, name: 'unobserved hole has no coverage' },
-    { z: 1, coverage: .5, depth: .1, obscures: false, name: 'coverage threshold is not expanded' },
-    { z: 1, coverage: 1, depth: .1, obscures: true, name: 'positive relief in front of a real decrease' },
-    { z: 1e-9, coverage: 1, depth: .1, obscures: true, name: 'geometric sign, not the color-neutral band' },
-    { z: 1, coverage: 1, depth: .7, obscures: false, name: 'positive relief already behind the decrease' },
-    { z: 1, coverage: 1, depth: .5, obscures: false, name: 'equal depth' },
-    { z: 1, coverage: 1, depth: .4999995, obscures: false, name: 'within depth tolerance' },
-    { z: 1, coverage: 1, depth: .499998, obscures: true, name: 'in front beyond depth tolerance' },
-    { z: 0, coverage: 1, depth: .1, obscures: false, name: 'zero remains opaque' },
-    { z: -1e-9, coverage: 1, depth: .1, obscures: false, name: 'small decrease remains opaque' },
-    { z: -2, coverage: 1, depth: .1, obscures: false, name: 'large decrease remains opaque' },
+    { z: 1, coverage: 0, distance: 5, obscures: false, name: 'unobserved hole has no coverage' },
+    { z: 1, coverage: .5, distance: 5, obscures: false, name: 'coverage threshold is not expanded' },
+    { z: 1, coverage: 1, distance: 5, obscures: true, name: 'positive relief in front of a real decrease' },
+    { z: 1e-9, coverage: 1, distance: 5, obscures: true, name: 'geometric sign, not the color-neutral band' },
+    { z: 1, coverage: 1, distance: 20, obscures: false, name: 'positive relief already behind the decrease' },
+    { z: 1, coverage: 1, distance: 10, obscures: false, name: 'equal view distance' },
+    { z: 1, coverage: 1, distance: 9.99995, obscures: false, name: 'within view-distance tolerance' },
+    { z: 1, coverage: 1, distance: 9.9998, obscures: true, name: 'in front beyond view-distance tolerance' },
+    { z: 0, coverage: 1, distance: 5, obscures: false, name: 'zero remains opaque' },
+    { z: -1e-9, coverage: 1, distance: 5, obscures: false, name: 'small decrease remains opaque' },
+    { z: -2, coverage: 1, distance: 5, obscures: false, name: 'large decrease remains opaque' },
   ];
+  const range = cameraRange.value, depthOf = distance => range.y / (range.y - range.x) - range.y * range.x / ((range.y - range.x) * distance);
   for (const item of cases) {
-    assert.equal(opaque.visible(item.z, item.coverage, item.depth, .5), !item.obscures, item.name);
-    assert.equal(ghost.visible(item.z, item.coverage, item.depth, .5), item.obscures, item.name);
+    assert.equal(opaque.visible(item.z, item.coverage, depthOf(item.distance), depthOf(10)), !item.obscures, item.name);
+    assert.equal(ghost.visible(item.z, item.coverage, depthOf(item.distance), depthOf(10)), item.obscures, item.name);
   }
   const constructGhost = source.match(/^\s*const ghost=new THREE\.Mesh\(geometry,surfaceMaterial\(true\)\);[^\n]+/m)?.[0];
   assert.ok(constructGhost, 'Actual load constructs the translucent pass from the relief geometry');
@@ -289,18 +317,66 @@ test('the actual decrease mask keeps the signed surface depth and excludes all z
   const discard = new Function('vSignedHeight', `return ${condition};`);
   for (const z of [-2, -1e-9]) assert.equal(discard(z), false);
   for (const z of [-0, 0, 1e-9, 2]) assert.equal(discard(z), true);
-  assert.match(mask.material.fragmentShader, /gl_FragColor\s*=\s*vec4\(1\.0\)/, 'Observed negative fragments have full mask coverage');
+  const levelExpression = mask.material.fragmentShader.match(/float level\s*=\s*([^;]+);/)?.[1]; assert.ok(levelExpression);
+  const level = new Function('vSignedHeight', 'clamp', `return ${levelExpression};`), clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  near(level(0, clamp), 0); near(level(-.225, clamp), .5); near(level(-.45, clamp), 1); near(level(-2, clamp), 1);
+  assert.ok(level(-1e-9, clamp) < 1e-7, 'Tiny current decreases cannot create an immediate fully transparent cutout');
+  assert.match(mask.material.fragmentShader, /gl_FragColor\s*=\s*vec4\(level,\s*0\.0,\s*0\.0,\s*1\.0\)/, 'Red holds current negative height while coverage remains exactly one');
+});
+
+test('actual feather uses filtered neighbor probes separately from exact center texels and narrows long thin valleys', () => {
+  const context = vm.createContext({ baselineHeightScale: { value: 1 }, decreaseTexture: {}, decreaseDepth: {}, decreaseSize: {}, featherPixels: {}, cameraRange: {},
+    traceUniform: {}, vertexData: '', attachedTraceShader: '', THREE: { MeshStandardMaterial: class {}, Color: class {}, DoubleSide: 2 },
+  });
+  vm.runInContext(actualFunction('surfaceMaterial'), context);
+  const shader = { uniforms: {}, vertexShader: '#include <begin_vertex>', fragmentShader: '#include <color_fragment>\n#include <colorspace_fragment>' };
+  context.surfaceMaterial(true).onBeforeCompile(shader);
+  const helper = shader.fragmentShader.match(/float negativeSupport\(vec2 uv\)\{([\s\S]*?)\}/)?.[1]; assert.ok(helper);
+  const returnExpression = helper.match(/return ([\s\S]*?);/)?.[1]; assert.ok(returnExpression);
+  assert.equal((helper.match(/texture2D\(/g) || []).length, 1, 'Each probe makes only one hardware-filtered texture lookup');
+  assert.doesNotMatch(helper, /texelFetch/);
+  const support = new Function('uv', 'texture2D', 'uDecreaseTexture', `return ${returnExpression};`);
+  const texture = {}, uv = { x: .25, y: .75 };
+  for (const coverage of [0, .125, .5, .875, 1]) {
+    let calls = 0;
+    const result = support(uv, (activeTexture, activeUV) => { calls++; assert.equal(activeTexture, texture); assert.equal(activeUV, uv); return { a: coverage }; }, texture);
+    assert.equal(result, coverage); assert.equal(calls, 1);
+  }
+  assert.match(shader.fragmentShader, /negativeCoverage\s*=\s*texelFetch\(uDecreaseTexture,ivec2\(gl_FragCoord\.xy\),0\)\.a/);
+  assert.match(shader.fragmentShader, /negativeLevel\s*=\s*texelFetch\(uDecreaseTexture,ivec2\(gl_FragCoord\.xy\),0\)\.r/);
+  assert.ok(shader.fragmentShader.indexOf('if(!obscuresDecrease)discard;') < shader.fragmentShader.indexOf('float coarseSupport'), 'Exact center overlap gates all filtered neighboring support');
+  const mix = (a, b, t) => a + (b - a) * t;
+  const coarseExpression = shader.fragmentShader.match(/float coarseSupport\s*=\s*([^;]+);/)?.[1];
+  const radiusExpression = shader.fragmentShader.match(/radius\*=\s*([^;]+);/)?.[1]; assert.ok(coarseExpression && radiusExpression);
+  let taps = 0;
+  const scalarCoarse = coarseExpression.replace(/negativeSupport\((?:[^()]|\([^()]*\))*\)/g, () => { taps++; return 'sample()'; });
+  assert.equal(taps, 4);
+  const coarse = new Function('sample', 'min', `return ${scalarCoarse};`);
+  const smoothstep = (a, b, value) => { const t = Math.max(0, Math.min(1, (value - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const radiusScale = new Function('coarseSupport', 'mix', 'smoothstep', `return ${radiusExpression};`);
+  for (const [values, expectedCss] of [[[1, 1, 1, 1], 12], [[0, 0, 1, 1], 3], [[1, 1, 0, 0], 3], [[1, 0, 1, 1], 3]]) {
+    for (const dpr of [1, 1.65, 2]) {
+      let i = 0; const coverage = coarse(() => values[i++], Math.min);
+      const pixels = 12 * dpr * radiusScale(coverage, mix, smoothstep);
+      near(pixels / dpr, expectedCss);
+    }
+  }
+  let previous = .25;
+  for (let i = 0; i <= 100; i++) {
+    const scale = radiusScale(i / 100, mix, smoothstep);
+    assert.ok(scale >= .25 && scale <= 1 && scale >= previous); previous = scale;
+  }
 });
 
 test('actual mask rendering follows the current transform, restores renderer state on failure and resizes to drawing-buffer pixels', () => {
   const events = [], externalTarget = {}, decreaseScene = {}, camera = {};
-  const state = { target: externalTarget, color: 0x123456, alpha: .37, throwRender: false, width: 1320, height: 990 };
+  const state = { target: externalTarget, color: 0x123456, alpha: .37, throwRender: false, width: 1320, height: 990, pixelRatio: 1.65 };
   class Color { constructor(value = 0) { this.value = value; } }
   class Target {
     constructor(width, height, options) { Object.assign(this, { width, height, options, texture: {} }); }
     setSize(width, height) { Object.assign(this, { width, height }); events.push(['resize', width, height]); }
   }
-  const decreaseSize = { value: { x: 1, y: 1 } }, decreaseTexture = { value: null }, decreaseDepth = { value: null };
+  const decreaseSize = { value: { x: 1, y: 1 } }, decreaseTexture = { value: null }, decreaseDepth = { value: null }, featherPixels = { value: 12 };
   const group = { revision: 0, matrixWorld: null, updateMatrixWorld() { this.matrixWorld = { revision: ++this.revision }; } };
   const mask = { matrix: { copy(matrix) { this.current = { ...matrix }; } } };
   const renderer = {
@@ -311,14 +387,15 @@ test('actual mask rendering follows the current transform, restores renderer sta
     clear() { events.push(['clear', state.target, state.color, state.alpha]); },
     render(scene, activeCamera) { events.push(['render', scene, activeCamera, mask.matrix.current.revision]); if (state.throwRender) throw Error('mask render failed'); },
     getDrawingBufferSize(vector) { vector.x = state.width; vector.y = state.height; return vector; },
+    getPixelRatio: () => state.pixelRatio,
   };
-  const context = vm.createContext({ group, renderer, decreaseScene, camera, decreaseMaskMesh: mask, maskClearColor: new Color(), decreaseSize, decreaseTexture, decreaseDepth,
-    THREE: { WebGLRenderTarget: Target, DepthTexture: class { constructor(width, height, type) { Object.assign(this, { width, height, type }); } }, NearestFilter: 'nearest', UnsignedIntType: 'uint' },
+  const context = vm.createContext({ group, renderer, decreaseScene, camera, decreaseMaskMesh: mask, maskClearColor: new Color(), decreaseSize, decreaseTexture, decreaseDepth, featherPixels,
+    THREE: { WebGLRenderTarget: Target, DepthTexture: class { constructor(width, height, type) { Object.assign(this, { width, height, type }); } }, LinearFilter: 'linear', NearestFilter: 'nearest', UnsignedIntType: 'uint' },
   });
   const setup = source.match(/^const decreaseTarget=[\s\S]+?(?=^const decreaseScene=)/m)?.[0]; assert.ok(setup);
   vm.runInContext(`${setup}\nglobalThis.targetForTest=decreaseTarget;\n${actualFunction('renderDecreaseMask')}\n${actualFunction('resizeDecreaseMask')}`, context);
   const target = context.targetForTest;
-  assert.equal(target.options.minFilter, 'nearest'); assert.equal(target.options.magFilter, 'nearest'); assert.equal(target.options.depthBuffer, true);
+  assert.equal(target.options.minFilter, 'linear'); assert.equal(target.options.magFilter, 'linear'); assert.equal(target.options.depthBuffer, true);
   assert.equal(target.depthTexture.minFilter, 'nearest'); assert.equal(target.depthTexture.magFilter, 'nearest');
   assert.equal(decreaseTexture.value, target.texture); assert.equal(decreaseDepth.value, target.depthTexture);
   for (const throws of [false, true]) {
@@ -332,8 +409,10 @@ test('actual mask rendering follows the current transform, restores renderer sta
   }
   context.resizeDecreaseMask(); assert.equal(target.width, 1320); assert.equal(target.height, 990);
   assert.deepEqual(decreaseSize.value, { x: 1320, y: 990 });
-  state.width = 420; state.height = 780; context.resizeDecreaseMask();
+  near(featherPixels.value / state.pixelRatio, 12);
+  state.width = 420; state.height = 780; state.pixelRatio = 1; context.resizeDecreaseMask();
   assert.equal(target.width, 420); assert.equal(target.height, 780); assert.deepEqual(decreaseSize.value, { x: 420, y: 780 });
+  near(featherPixels.value / state.pixelRatio, 12);
   events.length = 0; context.decreaseMaskMesh = null; context.renderDecreaseMask(); assert.equal(events.length, 0);
   context.decreaseMaskMesh = mask; context.group = null; context.renderDecreaseMask(); assert.equal(events.length, 0);
 });

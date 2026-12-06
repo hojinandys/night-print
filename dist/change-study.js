@@ -13,6 +13,7 @@ import { LineMaterial } from './vendor/LineMaterial.js';
 const $=id=>document.getElementById(id),host=$('study-canvas');
 const baselineHeightScale={value:1.6/Math.asinh(10)};
 const decreaseTexture={value:null},decreaseDepth={value:null},decreaseSize={value:new THREE.Vector2(1,1)};
+const featherPixels={value:12},cameraRange={value:new THREE.Vector2(.1,180)};
 const traceUniform={value:0}; // No legacy absolute-height memory in this study.
 const vertexData = `varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; varying vec2 vChange; attribute vec2 changeField; attribute vec3 lightField; attribute float materialHeight;`;
 const attachedTraceShader = `
@@ -38,9 +39,11 @@ function surfaceMaterial(ghost=false) {
     shader.uniforms.uDecreaseTexture = decreaseTexture;
     shader.uniforms.uDecreaseDepth = decreaseDepth;
     shader.uniforms.uDecreaseSize = decreaseSize;
+    shader.uniforms.uFeatherPixels = featherPixels;
+    shader.uniforms.uCameraRange = cameraRange;
     shader.vertexShader = vertexData + '\n' + shader.vertexShader;
     shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLight = lightField; vRelief = position; vMaterialHeight = materialHeight; vChange = changeField;');
-    shader.fragmentShader = `varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; varying vec2 vChange; uniform float uTrace; uniform float uBaselineScale; uniform sampler2D uDecreaseTexture; uniform sampler2D uDecreaseDepth; uniform vec2 uDecreaseSize;\n${attachedTraceShader}\n` + shader.fragmentShader;
+    shader.fragmentShader = `varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; varying vec2 vChange; uniform float uTrace; uniform float uBaselineScale; uniform sampler2D uDecreaseTexture; uniform sampler2D uDecreaseDepth; uniform vec2 uDecreaseSize; uniform float uFeatherPixels; uniform vec2 uCameraRange;\nfloat viewDistance(float depth){return uCameraRange.x*uCameraRange.y/(uCameraRange.y-depth*(uCameraRange.y-uCameraRange.x));}\nfloat negativeSupport(vec2 uv){return texture2D(uDecreaseTexture,uv).a;}\n${attachedTraceShader}\n` + shader.fragmentShader;
     shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
       // Recover the represented radiance difference from signed display height.
@@ -93,11 +96,12 @@ function surfaceMaterial(ghost=false) {
       float contourDistance = min(abs(amount-2.),min(abs(amount-5.),abs(amount-10.)));
       float contourWidth = clamp(fwidth(amount)*.65,.02,.25);
       // Only a positive fragment IN FRONT OF real negative relief is opened.
-      // Nearest-filtered coverage preserves holes; no neighboring region is filled.
+      // Exact center-texel coverage preserves holes; feather probes alone are filtered.
       vec2 screenUV=gl_FragCoord.xy/uDecreaseSize;
-      float negativeCoverage=texture2D(uDecreaseTexture,screenUV).a;
+      float negativeCoverage=texelFetch(uDecreaseTexture,ivec2(gl_FragCoord.xy),0).a;
       float negativeDepth=texture2D(uDecreaseDepth,screenUV).r;
-      bool obscuresDecrease=vRelief.z>0.0 && negativeCoverage>.5 && gl_FragCoord.z+.000001<negativeDepth;
+      float separation=viewDistance(negativeDepth)-viewDistance(gl_FragCoord.z);
+      bool obscuresDecrease=vRelief.z>0.0 && negativeCoverage>.5 && separation>.0001;
       ${ghost?'if(!obscuresDecrease)discard;':'if(obscuresDecrease)discard;'}
       float changeContour = amount > .5 ? 1. - smoothstep(contourWidth,contourWidth*2.0,contourDistance) : 0.;
       vec3 contourInk = deltaRadiance > 0. ? vec3(1.,.82,.42) : vec3(.45,.77,1.);
@@ -105,16 +109,28 @@ function surfaceMaterial(ghost=false) {
       // Compress the whole RGB vector together to preserve hue in highlights.
       float peakChannel = max(encodedColor.r,max(encodedColor.g,encodedColor.b));
       gl_FragColor.rgb = encodedColor / max(1.,peakChannel);
-      ${ghost?`// A one-pixel inward transition retains the gold edge without widening the mask.
-      vec2 texel=1.0/uDecreaseSize;
-      float neighbors=texture2D(uDecreaseTexture,screenUV+vec2(texel.x,0.)).a
-        +texture2D(uDecreaseTexture,screenUV-vec2(texel.x,0.)).a
-        +texture2D(uDecreaseTexture,screenUV+vec2(0.,texel.y)).a
-        +texture2D(uDecreaseTexture,screenUV-vec2(0.,texel.y)).a;
-      gl_FragColor.a=mix(.64,.20,neighbors*.25);`:''}
+      ${ghost?`// Feather only INSIDE real overlap, from fully opaque gold to a
+      // substantial gold veil. Narrow projected valleys use a smaller radius.
+      vec2 radius=vec2(uFeatherPixels)/uDecreaseSize;
+      float coarseSupport=min(min(negativeSupport(screenUV+vec2(radius.x,0.)),
+        negativeSupport(screenUV-vec2(radius.x,0.))),min(negativeSupport(screenUV+vec2(0.,radius.y)),
+        negativeSupport(screenUV-vec2(0.,radius.y))));
+      radius*=mix(.25,1.,smoothstep(.25,.8,coarseSupport));
+      vec2 diagonal=radius*.70710678;
+      float support=(negativeSupport(screenUV+vec2(radius.x,0.))
+        +negativeSupport(screenUV-vec2(radius.x,0.))
+        +negativeSupport(screenUV+vec2(0.,radius.y))
+        +negativeSupport(screenUV-vec2(0.,radius.y))
+        +negativeSupport(screenUV+diagonal)+negativeSupport(screenUV-diagonal)
+        +negativeSupport(screenUV+vec2(diagonal.x,-diagonal.y))
+        +negativeSupport(screenUV+vec2(-diagonal.x,diagonal.y)))*.125;
+      float edgeFeather=smoothstep(.5,1.,support);
+      float negativeLevel=texelFetch(uDecreaseTexture,ivec2(gl_FragCoord.xy),0).r;
+      float reveal=edgeFeather*smoothstep(0.,1.,negativeLevel)*smoothstep(0.,.24,separation);
+      gl_FragColor.a=1.0-.72*reveal;`:''}
     `);
   };
-  material.customProgramCacheKey = () => ghost?'night-print-local-cutaway-1':'night-print-fixed-baseline-study-4';
+  material.customProgramCacheKey = () => ghost?'night-print-continuous-veil-1':'night-print-fixed-baseline-study-5';
   return material;
 }
 
@@ -123,7 +139,7 @@ function createDecreaseMask(geometry){
     vertexShader:`varying float vSignedHeight;
       void main(){vSignedHeight=position.z;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
     fragmentShader:`varying float vSignedHeight;
-      void main(){if(vSignedHeight>=0.0)discard;gl_FragColor=vec4(1.0);}`});
+      void main(){if(vSignedHeight>=0.0)discard;float level=clamp(-vSignedHeight/.45,0.0,1.0);gl_FragColor=vec4(level,0.0,0.0,1.0);}`});
   const mask=new THREE.Mesh(geometry,material);mask.frustumCulled=false;mask.matrixAutoUpdate=false;
   return mask;
 }
@@ -137,6 +153,7 @@ function renderDecreaseMask(){
 }
 function resizeDecreaseMask(){
   renderer.getDrawingBufferSize(decreaseSize.value);
+  featherPixels.value=12*renderer.getPixelRatio();
   decreaseTarget.setSize(decreaseSize.value.x,decreaseSize.value.y);
 }
 
@@ -172,13 +189,13 @@ function createDatumSurface(geometry){
 const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
 renderer.setPixelRatio(Math.min(devicePixelRatio,1.65));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.AgXToneMapping;renderer.toneMappingExposure=1.24;
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;host.append(renderer.domElement);
-const decreaseTarget=new THREE.WebGLRenderTarget(1,1,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:true,stencilBuffer:false});
+const decreaseTarget=new THREE.WebGLRenderTarget(1,1,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:true,stencilBuffer:false});
 decreaseTarget.depthTexture=new THREE.DepthTexture(1,1,THREE.UnsignedIntType);
 decreaseTarget.depthTexture.minFilter=THREE.NearestFilter;decreaseTarget.depthTexture.magFilter=THREE.NearestFilter;
 decreaseTexture.value=decreaseTarget.texture;decreaseDepth.value=decreaseTarget.depthTexture;
 const decreaseScene=new THREE.Scene(),maskClearColor=new THREE.Color();let decreaseMaskMesh=null;
 const scene=new THREE.Scene();scene.background=new THREE.Color('#080b10');
-const camera=new THREE.PerspectiveCamera(36,1,.1,180);camera.up.set(0,0,1);
+const camera=new THREE.PerspectiveCamera(36,1,cameraRange.value.x,cameraRange.value.y);camera.up.set(0,0,1);
 const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.enablePan=false;controls.minPolarAngle=.18;controls.maxPolarAngle=Math.PI*.47;
 const pmrem=new THREE.PMREMGenerator(renderer),room=new RoomEnvironment();scene.environment=pmrem.fromScene(room,.04).texture;scene.environmentIntensity=.16;room.dispose();pmrem.dispose();
 scene.add(new THREE.HemisphereLight(0xcdd0d6,0x17191c,.65));
