@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>밤의 지문 — 변화의 형태 시안</title>
-  <link rel="stylesheet" href="./change-study.css?v=292dd2d75e4b">
+  <link rel="stylesheet" href="./change-study.css?v=3ab0ffe7166a">
   <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
-  <script type="module" src="./change-study.js?v=351247f8581a"></script>
+  <script type="module" src="./change-study.js?v=2843991e6d20"></script>
 </head>
 <body>
   <main>
@@ -17,7 +17,7 @@
       <svg viewBox="0 0 220 115" role="img" aria-label="기준선 위 금빛 봉우리는 증가, 아래 푸른 골은 감소">
         <path d="M4 57 H216" fill="none" stroke="#b0bac5" stroke-dasharray="3 5"/>
         <path d="M6 57 C28 57 32 12 57 12 S84 57 109 57" fill="#eca92544" stroke="#ffc261" stroke-width="2"/>
-        <path d="M112 57 C135 57 139 101 162 101 S188 57 214 57" fill="#338df544" stroke="#79baff" stroke-width="2"/>
+        <path d="M112 57 C135 57 139 101 162 101 S188 57 214 57" fill="#50caff44" stroke="#7bdbff" stroke-width="2"/>
         <path d="M57 49V24m-5 6 5-6 5 6M163 66V89m-5-6 5 6 5-6" stroke="#eaf1f6" fill="none"/>
       </svg>
       <p class="study-rule gain">늘어난 빛은 위로 솟습니다.</p>
@@ -25,14 +25,14 @@
       <p class="study-same">높이와 색이 같은 변화를 나타냅니다.<br>더 크게 달라진 곳일수록 더 높고 깊습니다.</p>
     </section>
     <div id="study-labels" role="group" aria-label="지역 이름"></div>
-    <aside><p id="study-basis"></p><p id="study-location">지역 이름을 눌러 경계를 확인하세요</p></aside>
+    <aside><p id="study-basis"></p><p class="datum-key"><i aria-hidden="true"></i>빗금 아래의 푸른 골 = 감소</p><button id="study-inspect" aria-pressed="false">감소 들여다보기</button><p id="study-location">지역 이름을 눌러 경계를 확인하세요</p></aside>
     <p id="study-status" role="status"></p>
     <p id="study-phase" aria-live="polite">기준의 밤</p>
   </main>
   <footer>
     <nav aria-label="감상할 지역"><button data-region="seoul" aria-pressed="true">서울</button><button data-region="busan">부산</button><button data-region="jeju">제주</button></nav>
     <div class="study-player"><button id="study-baseline">기준면 보기</button><input id="study-progress" type="range" min="0" max="1000" value="0" aria-label="기준면에서 변화 표면으로"><button id="study-replay">변화 보기</button><button id="study-reset">처음 시점</button></div>
-    <details><summary>표현의 기준</summary><div>실제 첫 관측과 최근 관측의 같은 지점을 비교한 시안입니다. 표면 높이와 색은 모두 첫 관측 대비 야간광 복사휘도의 차이입니다. 높이는 부호를 유지한 asinh 변환이며 모든 지역에 같은 척도를 적용합니다. 지형·건물의 높이나 현재의 절대 밝기가 아닙니다. 색은 변화량의 절댓값 0.5 이내에서 중립색, 10 이상에서 끝색입니다. 관측 정점 사이에서는 변환된 높이를 보간하고, 색도 그 높이에서 복원한 같은 변화를 따릅니다. 흰 선은 행정 경계입니다. 얇은 테두리의 높이는 변화가 없는 기준면이고, 관측이 없는 곳에는 표면을 만들지 않습니다. 재생 중간의 형상은 두 실제 관측의 차이가 형태로 바뀌는 과정을 보여 주는 연출이며, 중간 시점의 새 관측값이 아닙니다.</div></details>
+    <details><summary>표현의 기준</summary><div>실제 첫 관측과 최근 관측의 같은 지점을 비교한 시안입니다. 표면 높이와 색은 모두 첫 관측 대비 야간광 복사휘도의 차이입니다. 높이는 부호를 유지한 asinh 변환이며 모든 지역에 같은 척도를 적용합니다. 지형·건물의 높이나 현재의 절대 밝기가 아닙니다. 색은 변화량의 절댓값 0.5 이내에서 중립색, 10 이상에서 끝색입니다. 관측 정점 사이에서는 변환된 높이를 보간하고, 색도 그 높이에서 복원한 같은 변화를 따릅니다. 흰 선은 행정 경계입니다. 밝은 테두리는 변화가 없는 기준 높이입니다. 청색 빗금과 입구 윤곽은 현재 표면이 기준면 아래에 있는 위치를 기준 높이에 투영한 보조 표시이며, 별도의 관측 표면이나 감소량을 뜻하지 않습니다. 관측이 없는 구멍에는 빗금을 그리지 않습니다. 감소의 깊이와 증가의 높이는 동일한 척도를 유지합니다. 감소 들여다보기를 켜면 가리는 양의 표면만 옅게 하고 음의 표면은 원래 위치에 그대로 보여 줍니다. 이 투명도는 감소량이나 관측 품질을 뜻하지 않습니다. 버튼을 다시 누르면 원래 불투명 재질로 돌아갑니다. 재생 중간의 형상은 두 실제 관측의 차이가 형태로 바뀌는 과정을 보여 주는 연출이며, 중간 시점의 새 관측값이 아닙니다.</div></details>
   </footer>
 </body>
 </html>

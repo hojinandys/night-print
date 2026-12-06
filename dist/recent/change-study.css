@@ -4,3 +4,8 @@
 @media(max-width:700px){main{bottom:115px}header{top:15px;left:20px}h1{font-size:23px;line-height:1.3;margin:9px 0}header p{font-size:9px}aside{right:18px;top:17px;width:155px;font-size:9px}.study-key{left:20px;right:20px;top:150px;width:auto;display:flex;gap:10px;flex-wrap:wrap;align-items:center}.study-key>p:first-child{width:100%;margin:0}.study-key h2,.study-key svg,.study-same{display:none}.study-rule{font-size:10px;margin:0}.study-name{font-size:10px;padding:3px}.study-player{order:3;width:100%;justify-content:center}footer{height:115px;flex-wrap:wrap;gap:0;padding:10px 20px}input[type=range]{width:130px}button{font-size:10px}#study-phase{left:15px;right:15px;bottom:8px;font-size:10px}}
 
 .study-reference{position:absolute;top:0;left:0;text-align:center;color:#e7f1fa;font-size:11px;line-height:1.6;background:#0b1422dc;border:1px solid #87bff57a;padding:5px 8px;border-radius:3px;white-space:nowrap}.study-reference span{display:block;color:#9acbff;font-size:9px}
+
+/* Datum cues mark location; the actual blue relief retains depth. */
+.datum-key{display:flex;align-items:center;justify-content:flex-end;gap:8px;color:#99deff}.datum-key i{width:24px;height:12px;border:1px solid #98dfff80;background:repeating-linear-gradient(135deg,transparent 0 5px,#78d7ffaa 5px 6px,transparent 6px 10px)}aside{word-break:keep-all}.loss{color:#8bdfff}
+
+#study-inspect{border:1px solid #76b4d39c;border-radius:4px;margin:9px 0 4px;padding:9px 13px;color:#abe2ff;background:#14233188;font-size:12px}#study-inspect[aria-pressed=true]{color:#e4f7ff;background:#164965d9;border-color:#9bdfff}@media(max-width:700px){#study-inspect{font-size:9px;padding:6px 8px;margin:4px 0}.datum-key{font-size:8px;gap:4px}}

@@ -12,6 +12,7 @@ import { LineMaterial } from './vendor/LineMaterial.js';
 
 const $=id=>document.getElementById(id),host=$('study-canvas');
 const baselineHeightScale={value:1.6/Math.asinh(10)};
+const inspectionUniform={value:0};
 const traceUniform={value:0}; // No legacy absolute-height memory in this study.
 const vertexData = `varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; varying vec2 vChange; attribute vec2 changeField; attribute vec3 lightField; attribute float materialHeight;`;
 const attachedTraceShader = `
@@ -28,14 +29,16 @@ const attachedTraceShader = `
 `;
 // Comparison colors share a fixed radiance-difference scale across cities and
 // observations. Sparse contours encode actual change, while grain is material.
-function surfaceMaterial() {
+function surfaceMaterial(ghost=false) {
   const material = new THREE.MeshStandardMaterial({ color: new THREE.Color(.018, .019, .021), metalness: .62, roughness: .40, envMapIntensity: .06, side: THREE.DoubleSide });
+  material.transparent=ghost;material.depthWrite=!ghost;
   material.onBeforeCompile = shader => {
     shader.uniforms.uTrace = traceUniform;
     shader.uniforms.uBaselineScale = baselineHeightScale;
+    shader.uniforms.uInspect = inspectionUniform;
     shader.vertexShader = vertexData + '\n' + shader.vertexShader;
     shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLight = lightField; vRelief = position; vMaterialHeight = materialHeight; vChange = changeField;');
-    shader.fragmentShader = `varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; varying vec2 vChange; uniform float uTrace; uniform float uBaselineScale;\n${attachedTraceShader}\n` + shader.fragmentShader;
+    shader.fragmentShader = `varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; varying vec2 vChange; uniform float uTrace; uniform float uBaselineScale; uniform float uInspect;\n${attachedTraceShader}\n` + shader.fragmentShader;
     shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
       // Recover the represented radiance difference from signed display height.
@@ -78,23 +81,56 @@ function surfaceMaterial() {
     shader.fragmentShader = shader.fragmentShader.replace('#include <colorspace_fragment>', `
       #include <colorspace_fragment>
       float reliefLuma = dot(gl_FragColor.rgb,vec3(.2126,.7152,.0722));
-      float reliefShade = .68 + .62 * smoothstep(.03,.90,reliefLuma);
-      vec3 dataInk = mix(vec3(48.,48.,51.)/255., deltaRadiance > 0.0 ? vec3(1.,.647,.118) : vec3(.102,.533,1.), strength);
+      // Retain the metal's directional shading, but keep recessed blue legible
+      // under the datum instead of letting its darkest facets disappear.
+      float reliefShade = deltaRadiance < 0.0 ? .86 + .48 * smoothstep(.03,.90,reliefLuma) : .68 + .62 * smoothstep(.03,.90,reliefLuma);
+      vec3 dataInk = mix(vec3(48.,48.,51.)/255., deltaRadiance > 0.0 ? vec3(1.,.647,.118) : vec3(.16,.72,1.), strength);
       float sheen = pow(clamp(reliefLuma,0.,1.),5.)*.055;
       // Sparse contours are actual |radiance difference| = 2, 5, 10.
       // They do not trace display height and are not yearly layers.
       float contourDistance = min(abs(amount-2.),min(abs(amount-5.),abs(amount-10.)));
       float contourWidth = clamp(fwidth(amount)*.65,.02,.25);
+      ${ghost?'if(uInspect<.5 || vRelief.z<=0.0)discard;':'if(uInspect>.5 && vRelief.z>0.0)discard;'}
       float changeContour = amount > .5 ? 1. - smoothstep(contourWidth,contourWidth*2.0,contourDistance) : 0.;
       vec3 contourInk = deltaRadiance > 0. ? vec3(1.,.82,.42) : vec3(.45,.77,1.);
       vec3 encodedColor = dataInk * reliefShade + vec3(sheen) + contourInk*changeContour*.16;
       // Compress the whole RGB vector together to preserve hue in highlights.
       float peakChannel = max(encodedColor.r,max(encodedColor.g,encodedColor.b));
       gl_FragColor.rgb = encodedColor / max(1.,peakChannel);
+      ${ghost?'gl_FragColor.a=.13;':''}
     `);
   };
-  material.customProgramCacheKey = () => 'night-print-fixed-baseline-study-1';
+  material.customProgramCacheKey = () => ghost?'night-print-baseline-inspection-1':'night-print-fixed-baseline-study-3';
   return material;
+}
+
+function createDatumSurface(geometry){
+  // Share the actual observed topology and current positions with the relief.
+  // Only this guide's vertex shader projects to zero; observations stay intact.
+  const material=new THREE.ShaderMaterial({transparent:true,depthWrite:false,depthTest:true,side:THREE.DoubleSide,toneMapped:false,
+    vertexShader:`varying vec2 vDatumXY; varying float vSignedHeight;
+      void main(){vDatumXY=position.xy;vSignedHeight=position.z;
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(position.xy,0.0,1.0);}`,
+    fragmentShader:`varying vec2 vDatumXY; varying float vSignedHeight;
+      void main(){
+        // Evaluate derivatives for the full fragment quad before discarding
+        // the part on or above zero, including at a mixed-sign triangle edge.
+        float axis=(vDatumXY.x+vDatumXY.y)*1.65;
+        float crossAxis=(vDatumXY.x-vDatumXY.y)*1.65;
+        float width=max(fwidth(axis),.001);
+        float heightWidth=max(fwidth(vSignedHeight),.000001);
+        // Zero is the geometric datum. The color legend's 0.5 threshold is
+        // deliberately NOT used to classify a region as below the datum.
+        if(vSignedHeight>=0.0)discard;
+        float lineDistance=abs(fract(axis)-.5);
+        float hatch=(1.0-smoothstep(width*.40,width*1.05,lineDistance))*step(fract(crossAxis),.34);
+        float rim=1.0-smoothstep(heightWidth*.30,heightWidth*1.50,-vSignedHeight);
+        float alpha=max(hatch*.58,rim*.82);
+        if(alpha<.025)discard;
+        gl_FragColor=vec4(.38,.86,1.,alpha);
+      }`});
+  const datum=new THREE.Mesh(geometry,material);datum.frustumCulled=false;datum.renderOrder=3;
+  return datum;
 }
 
 const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
@@ -105,13 +141,13 @@ const camera=new THREE.PerspectiveCamera(36,1,.1,180);camera.up.set(0,0,1);
 const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.enablePan=false;controls.minPolarAngle=.18;controls.maxPolarAngle=Math.PI*.47;
 const pmrem=new THREE.PMREMGenerator(renderer),room=new RoomEnvironment();scene.environment=pmrem.fromScene(room,.04).texture;scene.environmentIntensity=.16;room.dispose();pmrem.dispose();
 scene.add(new THREE.HemisphereLight(0xcdd0d6,0x17191c,.65));
-for(const [intensity,xyz] of [[3.3,[-5,-2,10]],[1.6,[3,8,10]],[2,[8,0,6]],[.75,[-2,-10,5]]]){const lamp=new THREE.DirectionalLight(0xf0f2f4,intensity);lamp.position.set(...xyz);scene.add(lamp);}
+for(const [intensity,xyz] of [[3.3,[-5,-2,10]],[1.6,[3,8,10]],[2,[8,0,6]],[.75,[-2,-10,5]],[1.2,[0,-6,-4]]]){const lamp=new THREE.DirectionalLight(0xf0f2f4,intensity);lamp.position.set(...xyz);scene.add(lamp);}
 const floor=new THREE.Mesh(new THREE.PlaneGeometry(200,200),new THREE.MeshBasicMaterial({map:charcoalGround(),toneMapped:false}));scene.add(floor);
 let group,body,model,base,interaction,region,guide,prepared,indexRef,boundaries=[],labels=[],sample={},progress=0,playing=false,lastTime=null,generation=0,manifest;
 let decreasePin=null;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const names={seoul:'서울',busan:'부산',jeju:'제주'};
-const dispose=object=>object?.traverse(item=>{item.geometry?.dispose();if(Array.isArray(item.material))item.material.forEach(m=>m.dispose());else item.material?.dispose();});
+const dispose=object=>{const geometries=new Set(),materials=new Set();object?.traverse(item=>{if(item.geometry)geometries.add(item.geometry);if(Array.isArray(item.material))item.material.forEach(m=>materials.add(m));else if(item.material)materials.add(item.material);});geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());};
 function line(positions,color,width=1,opacity=.6){const geometry=new LineSegmentsGeometry().setPositions(positions instanceof Float32Array?positions:new Float32Array(positions));const material=new LineMaterial({color,linewidth:width,transparent:true,opacity,depthWrite:false,toneMapped:false});const result=new LineSegments2(geometry,material);result.frustumCulled=false;group.add(result);return result;}
 function refreshBoundary(snapshot){
  if(indexRef===snapshot.indices)return;indexRef=snapshot.indices;
@@ -147,7 +183,7 @@ function projectLabels(){
 function fit(){if(!model)return;const bounds=new THREE.Box3();for(const snapshot of model.snapshots)for(let i=0;i<snapshot.z.length;i++)if(snapshot.observed[i])bounds.expandByPoint(new THREE.Vector3(snapshot.positions[i*3],snapshot.positions[i*3+1],snapshot.z[i]));
  const center=bounds.getCenter(new THREE.Vector3());group.position.set(-center.x,-center.y,0);const radius=bounds.getBoundingSphere(new THREE.Sphere()).radius;
  const vfov=THREE.MathUtils.degToRad(camera.fov),hfov=2*Math.atan(Math.tan(vfov/2)*camera.aspect),distance=radius/Math.sin(Math.min(vfov,hfov)/2)*.93;
- controls.target.set(0,0,0);camera.position.copy(controls.target).addScaledVector(new THREE.Vector3(0,-1.4,1.65).normalize(),distance);controls.minDistance=distance*.45;controls.maxDistance=distance*1.7;controls.update();}
+ controls.target.set(0,0,0);camera.position.copy(controls.target).addScaledVector(new THREE.Vector3(0,-.85,2.2).normalize(),distance);controls.minDistance=distance*.45;controls.maxDistance=distance*1.7;controls.update();}
 async function load(id){const request=++generation;playing=false;$('study-status').textContent='실제 관측으로 변화 표면을 만들고 있습니다.';
  try{const selected=manifest.regions.find(r=>r.id===id),frames=[...selected.webgl.frames.absolute].sort((a,b)=>a.year-b.year),first=frames[0],last=frames.at(-1);
   const [fixed,from,to,geography]=await Promise.all([packet(selected.webgl.static_url),packet(first.url),packet(last.url),fetch(selected.interaction_url).then(r=>{if(!r.ok)throw Error('Geography unavailable');return r.json();})]);if(request!==generation)return;
@@ -156,10 +192,12 @@ async function load(id){const request=++generation;playing=false;$('study-status
   const initial=model.snapshots[0],geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(initial.positions.slice(),3).setUsage(THREE.DynamicDrawUsage));geometry.setIndex(new THREE.BufferAttribute(initial.indices,1));
   geometry.setAttribute('lightField',new THREE.BufferAttribute(new Float32Array(initial.z.length*3),3));geometry.setAttribute('materialHeight',new THREE.BufferAttribute(initial.z.slice(),1).setUsage(THREE.DynamicDrawUsage));geometry.setAttribute('changeField',new THREE.BufferAttribute(new Float32Array(initial.z.length*2),2).setUsage(THREE.DynamicDrawUsage));geometry.computeVertexNormals();
   body=new THREE.Mesh(geometry,surfaceMaterial());body.frustumCulled=false;group.add(body);
+  const ghost=new THREE.Mesh(geometry,surfaceMaterial(true));ghost.frustumCulled=false;ghost.renderOrder=2;group.add(ghost);
+  group.add(createDatumSurface(geometry));
   // The thin footprint is a datum, never a second opaque observation surface.
-  const flat=[];let offset=0;for(const length of base.outline_lengths){for(let i=1;i<length;i++)flat.push(base.outline_points[(offset+i-1)*2],base.outline_points[(offset+i-1)*2+1],0,base.outline_points[(offset+i)*2],base.outline_points[(offset+i)*2+1],0);offset+=length;}line(flat,0xaab5be,1,.40);
+  const flat=[];let offset=0;for(const length of base.outline_lengths){for(let i=1;i<length;i++)flat.push(base.outline_points[(offset+i-1)*2],base.outline_points[(offset+i-1)*2+1],0,base.outline_points[(offset+i)*2],base.outline_points[(offset+i)*2+1],0);offset+=length;}line(flat,0xd4e3ec,1.4,.64);
   const {minX,maxX,minY,maxY}=guide.bounds,margin=.65;
-  line([minX-margin,minY-margin,0,maxX+margin,minY-margin,0,maxX+margin,minY-margin,0,maxX+margin,maxY+margin,0,maxX+margin,maxY+margin,0,minX-margin,maxY+margin,0,minX-margin,maxY+margin,0,minX-margin,minY-margin,0],0xc7d4df,.8,.26);
+  line([minX-margin,minY-margin,0,maxX+margin,minY-margin,0,maxX+margin,minY-margin,0,maxX+margin,maxY+margin,0,maxX+margin,maxY+margin,0,minX-margin,maxY+margin,0,minX-margin,maxY+margin,0,minX-margin,minY-margin,0],0xd5e7f2,1.2,.58);
   floor.position.z=Math.min(...model.snapshots[1].z)-1.5;
   $('study-labels').replaceChildren();labels=[];decreasePin=null;
   let minimum=-1;for(let i=0;i<initial.z.length;i++)if(initial.observed[i]&&(minimum<0||model.snapshots[1].deltaRadiance[i]<model.snapshots[1].deltaRadiance[minimum]))minimum=i;
@@ -173,7 +211,7 @@ async function load(id){const request=++generation;playing=false;$('study-status
   }
   for(const anchor of selected.webgl.district_anchors){let nearest=-1,dist=Infinity;for(let i=0;i<initial.z.length;i++)if(initial.observed[i]){const d=(initial.positions[i*3]-anchor.xyz[0])**2+(initial.positions[i*3+1]-anchor.xyz[1])**2;if(d<dist){nearest=i;dist=d;}}if(nearest<0)continue;
    const node=document.createElement('button');node.className='study-name';node.textContent=anchor.name;node.addEventListener('click',()=>{for(const item of boundaries){item.line.material.linewidth=item.id===String(anchor.id)?2.8:1;item.line.material.opacity=item.id===String(anchor.id)?1:.28;}$('study-location').textContent=anchor.name+' · 안쪽의 솟은 부분과 파인 부분을 보세요';});$('study-labels').append(node);labels.push({node,nearest,x:anchor.xyz[0],y:anchor.xyz[1]});}
-  $('study-region').textContent=names[id];$('study-period').textContent=`${manifest.period?.labels?.[String(first.year)]||first.year} → ${manifest.period?.labels?.[String(last.year)]||last.year}`;$('study-basis').textContent='얇은 테두리 = 첫 관측과 차이가 없는 높이';$('study-location').textContent='지역 이름을 누르면 그 경계를 짚어 줍니다';
+  $('study-region').textContent=names[id];$('study-period').textContent=`${manifest.period?.labels?.[String(first.year)]||first.year} → ${manifest.period?.labels?.[String(last.year)]||last.year}`;$('study-basis').textContent='밝은 테두리 = 첫 관측과 차이가 없는 기준면';$('study-location').textContent='지역 이름을 누르면 그 경계를 짚어 줍니다';
   document.querySelectorAll('[data-region]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.region===id)));$('study-status').textContent='';fit();setProgress(reduced.matches?1:0);playing=!reduced.matches;lastTime=null;$('study-replay').textContent=playing?'멈춰 보기':'변화 다시 보기';
  }catch(error){console.error('Change study unavailable',error);$('study-status').textContent='같은 관측 범위를 비교할 수 없어 이 시안을 표시하지 못했습니다.';}
 }
@@ -182,5 +220,6 @@ $('study-replay').addEventListener('click',()=>{if(!model)return;if(playing){pla
 $('study-baseline').addEventListener('click',()=>{if(!model)return;playing=false;setProgress(0);$('study-replay').textContent='변화 보기';});
 $('study-progress').addEventListener('input',()=>{if(!model)return;playing=false;setProgress(Number($('study-progress').value)/1000);$('study-replay').textContent=progress>=1?'변화 다시 보기':'계속 보기';});
 $('study-reset').addEventListener('click',fit);document.querySelectorAll('[data-region]').forEach(button=>button.addEventListener('click',()=>load(button.dataset.region)));
+$('study-inspect').addEventListener('click',()=>{inspectionUniform.value=inspectionUniform.value>.5?0:1;$('study-inspect').setAttribute('aria-pressed',String(inspectionUniform.value>.5));$('study-inspect').textContent=inspectionUniform.value>.5?'전체 재질로 돌아가기':'감소 들여다보기';});
 renderer.setAnimationLoop(time=>{const dt=lastTime===null?0:Math.min(100,time-lastTime);lastTime=time;if(playing&&model){setProgress(progress+dt/6500);if(progress>=1){playing=false;$('study-replay').textContent='변화 다시 보기';}}controls.update();projectLabels();renderer.render(scene,camera);});
 try{const response=await fetch('./data/manifest.json');if(!response.ok)throw Error('Manifest unavailable');manifest=await response.json();await load('seoul');}catch(error){console.error(error);$('study-status').textContent='관측 자료를 불러오지 못했습니다.';}
