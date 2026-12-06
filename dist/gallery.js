@@ -1,12 +1,16 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
+import { LineSegments2 } from './vendor/LineSegments2.js';
+import { LineSegmentsGeometry } from './vendor/LineSegmentsGeometry.js';
+import { LineMaterial } from './vendor/LineMaterial.js';
 import { packet, charcoalGround } from './viewer3d.js?v=258a8cfa4d64';
 import { createSurfaceSequence, sampleSurfaceMotion } from './gallery-surface.mjs?v=379f1fcb43df';
 import { adjacentReading, locationGuide, districtReadings, strongestDistricts } from './gallery-reading.mjs?v=d53145ee4a31';
 import { prepareDistrictBoundaries, updateDistrictBoundaries } from './gallery-boundaries.mjs?v=ac4d01fa582b';
 import { radianceReading, magnitudeStrength, pairSummary } from './gallery-magnitude.mjs?v=9131ae11ac7a';
 import { createGalleryPlayback, tickGalleryPlayback, toggleGalleryPlayback } from './gallery-playback.mjs?v=494cb6c0f330';
+import { districtAtPoint } from './gallery-geography.mjs?v=a78b640563e5';
 
 // The artwork moves the original observed surface. History is surviving
 // display-height gain, not a stack of radiance sums or metal contour wires.
@@ -20,6 +24,8 @@ let manifest, currentRegion, generation = 0, sculpture, surface, sequence, obser
 let renderer, scene, camera, controls, home, bloom, previousTime = null, dirty = true, contextLost = false;
 let guide = null, markers = [], guideCameraPoint, readings = [], magnitudeReadings = [];
 let guideRegion, guideInteraction, districtPairs = [], guidePairKey = null, pinnedDistrict = null, guidePaths = new Map(), districtLines = [], preparedBoundaries = null;
+let hoveredDistrict = null;
+let boundaryBase = null, boundaryIndex = null, boundaryCache = new Map();
 let traces = true, speed = 1, lastSample = '', sample = {}, traceBlend = 1;
 const traceUniform = { value: 1 };
 actions.forEach(button => { button.disabled = true; });
@@ -120,6 +126,7 @@ function surfaceMaterial() {
 }
 function createSurface(snapshot, base) {
   const group = new THREE.Group(), geometry = meshGeometry(snapshot), material = surfaceMaterial();
+  let baseMesh=null;
   const body = new THREE.Mesh(geometry, material); body.castShadow = true; body.receiveShadow = true; body.frustumCulled = false; group.add(body);
   // The original non-observation plinth restores a physical edge underneath
   // the measured surface. Its flat height is never interpreted as radiance.
@@ -130,9 +137,10 @@ function createSurface(snapshot, base) {
     if(base.base_normals) foundation.setAttribute('normal',new THREE.BufferAttribute(base.base_normals.slice(),3));
     else foundation.computeVertexNormals();
     const plinth = new THREE.Mesh(foundation,new THREE.MeshStandardMaterial({color:new THREE.Color(.0006,.0007,.0009),metalness:0,roughness:.96,envMapIntensity:0,flatShading:true,side:THREE.DoubleSide}));
+    baseMesh=plinth;
     plinth.castShadow=true;plinth.receiveShadow=true;plinth.scale.z=2.4;group.add(plinth);
   }
-  return { group, body, snapshot, index: snapshot.indices, crossfade: null };
+  return { group, body, baseMesh, snapshot, index: snapshot.indices, crossfade: null };
 }
 function updateGeometry(geometry, values, field, materialHeight, normals = true) {
   geometry.attributes.position.array.set(values); geometry.attributes.position.needsUpdate = true;
@@ -237,7 +245,7 @@ function setup() {
   const shadow=new THREE.Mesh(new THREE.PlaneGeometry(200,200),new THREE.ShadowMaterial({opacity:.25,depthWrite:false}));
   floor.position.z=-.6;shadow.position.z=-.595;shadow.receiveShadow=true;scene.add(floor,shadow);
   bloom=createBloom();
-  const resize=()=>{const {width,height}=host.getBoundingClientRect();if(!width||!height)return;renderer.setSize(width,height,false);bloom.resize(width,height);camera.aspect=width/height;camera.updateProjectionMatrix();if(home)resetView();dirty=true;};
+  const resize=()=>{const {width,height}=host.getBoundingClientRect();if(!width||!height)return;renderer.setSize(width,height,false);bloom.resize(width,height);camera.aspect=width/height;if(width<760)camera.setViewOffset(width,height,0,-Math.min(40,height*.06),width,height);else camera.clearViewOffset();camera.updateProjectionMatrix();if(home)resetView();dirty=true;};
   new ResizeObserver(resize).observe(host);resize();
   canvas.addEventListener('keydown',event=>{
     if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','=','-','r','R'].includes(event.key))return;
@@ -246,6 +254,23 @@ function setup() {
     if(['+','=','-'].includes(event.key))offset.multiplyScalar(event.key==='-'?1.12:.9);
     else{const s=new THREE.Spherical().setFromVector3(new THREE.Vector3(offset.x,offset.z,-offset.y));if(event.key==='ArrowLeft')s.theta+=.08;if(event.key==='ArrowRight')s.theta-=.08;if(event.key==='ArrowUp')s.phi=Math.max(.13,s.phi-.07);if(event.key==='ArrowDown')s.phi=Math.min(Math.PI*.48,s.phi+.07);const v=new THREE.Vector3().setFromSpherical(s);offset.set(v.x,-v.z,v.y);}
     offset.clampLength(controls.minDistance,controls.maxDistance);camera.position.copy(controls.target).add(offset);controls.update();dirty=true;
+  });
+  // A tap selects geography; moving the pointer remains an orbit gesture.
+  const picker=new THREE.Raycaster(),pointer=new THREE.Vector2();
+  let pointerStart=null;const activePointers=new Set();
+  canvas.addEventListener('pointerdown',event=>{activePointers.add(event.pointerId);pointerStart=activePointers.size===1&&event.button===0?{x:event.clientX,y:event.clientY,id:event.pointerId,moved:false}:null;});
+  canvas.addEventListener('pointermove',event=>{if(pointerStart&&Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y)>=6)pointerStart.moved=true;});
+  canvas.addEventListener('pointercancel',event=>{activePointers.delete(event.pointerId);pointerStart=null;});
+  canvas.addEventListener('pointerup',event=>{
+    activePointers.delete(event.pointerId);
+    const start=pointerStart;pointerStart=null;
+    if(!start||start.moved||start.id!==event.pointerId||Math.hypot(event.clientX-start.x,event.clientY-start.y)>=6||!surface||!guideInteraction)return;
+    const rect=canvas.getBoundingClientRect();pointer.set((event.clientX-rect.left)/rect.width*2-1,1-(event.clientY-rect.top)/rect.height*2);
+    picker.setFromCamera(pointer,camera);
+    const hit=picker.intersectObjects([surface.body,...(surface.baseMesh?[surface.baseMesh]:[])],false)[0];
+    if(!hit)return;
+    const point=sculpture.worldToLocal(hit.point.clone()),district=districtAtPoint(guideInteraction,point.x,point.y);
+    if(district)selectDistrict(district.id);
   });
   canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();contextLost=true;generation++;regionButtons.forEach(b=>{b.disabled=true;});actions.forEach(b=>{b.disabled=true;});status.textContent='작품 화면을 다시 열어 주세요. 관측 자료는 기록에서 볼 수 있습니다.';renderer.setAnimationLoop(null);});
   reduced.addEventListener('change',()=>{controls.enableDamping=!reduced.matches;if(reduced.matches&&player){player.playing=false;player.phase=player.index===sequence.snapshots.length-1?'complete':'hold';player.progress=0;player.elapsed=0;setSurface(sequence.snapshots[player.index]);setReading(readings[player.phase==='transition'?player.index:player.index-1]||null);updateGuideSurface();syncPlayback();}dirty=true;});
@@ -259,13 +284,44 @@ function setup() {
     controls.update();if(dirty){bloom.render();positionGuide();dirty=false;}
   });
 }
+function geographicLine(positions, width, color, opacity, order) {
+  const geometry=new LineSegmentsGeometry().setPositions(positions);
+  geometry.attributes.instanceStart.data.setUsage(THREE.DynamicDrawUsage);
+  const material=new LineMaterial({color,linewidth:width,transparent:true,opacity,depthWrite:false,toneMapped:false});
+  const line=new LineSegments2(geometry,material);line.frustumCulled=false;line.renderOrder=order;sculpture.add(line);
+  return line;
+}
+function selectDistrict(id){
+  const value=id===null?null:String(id);
+  const preserveFocus=document.activeElement?.dataset?.district===value;
+  pinnedDistrict=pinnedDistrict===value?null:value;hoveredDistrict=null;guidePairKey=null;
+  syncLocationReading(readings[player.phase==='transition'?player.index:player.index-1]||null);
+  if(preserveFocus)markers.find(marker=>marker.id===value)?.node.focus({preventScroll:true});
+  dirty=true;
+}
+function emphasizeDistrict(){
+  for(const item of districtLines){
+    const active=item.id===pinnedDistrict||item.id===hoveredDistrict;
+    if(item.line){item.line.material.linewidth=active?2.7:1.2;item.line.material.opacity=active?1:.7;}
+    if(item.underlay){item.underlay.material.linewidth=active?5.3:3;item.underlay.material.opacity=active ? .9 : .7;}
+    if(item.baseLine){item.baseLine.material.linewidth=active?2.1:1;item.baseLine.material.opacity=active ? .9 : .42;}
+  }
+  for(const marker of markers)marker.node.classList.toggle('is-hovered',marker.id===hoveredDistrict);
+  for(const [id,node] of guidePaths)node.classList.toggle('is-hovered',id===hoveredDistrict);
+  dirty=true;
+}
 function setupGuide(base, selected, interaction) {
   guide=locationGuide(base,selected.webgl.district_anchors||[],selected.id);
-  guideRegion=selected;guideInteraction=interaction;guidePairKey=null;pinnedDistrict=null;
+  guideRegion=selected;guideInteraction=interaction;guidePairKey=null;pinnedDistrict=null;hoveredDistrict=null;
   markers=[];guidePaths=new Map();districtLines=[];preparedBoundaries=null;
+  boundaryBase=base;boundaryIndex=null;boundaryCache=new Map();
   $('gallery-markers').replaceChildren();$('gallery-leaders').replaceChildren();$('gallery-map-labels').replaceChildren();$('gallery-map-districts').replaceChildren();
   $('gallery-locator').hidden=!guide;
   if(!guide)return;
+  const chooser=$('gallery-district');chooser.replaceChildren();
+  const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='지역 이름으로 찾기';chooser.append(placeholder);
+  for(const district of interaction?.districts||[]){const option=document.createElement('option');option.value=String(district.id);option.textContent=district.name;chooser.append(option);}
+  chooser.onchange=()=>selectDistrict(chooser.value||null);
   $('gallery-map-outline').setAttribute('d',guide.path);
   $('gallery-map').setAttribute('viewBox',guide.viewBox);
   $('gallery-map').setAttribute('aria-label',`${names[selected.id]} 구역 지도, 위쪽이 북쪽. 구역을 누르면 작품의 같은 위치에 이름과 평균 변화가 표시됩니다.`);
@@ -280,17 +336,19 @@ function setupGuide(base, selected, interaction) {
     node.setAttribute('d',parts.join(' '));node.setAttribute('class','guide-district');node.setAttribute('fill-rule','evenodd');
     node.setAttribute('tabindex','0');node.setAttribute('role','button');node.setAttribute('aria-label',`${district.name} 위치와 평균 변화 보기`);
     const title=document.createElementNS('http://www.w3.org/2000/svg','title');title.textContent=district.name;node.append(title);
-    const select=()=>{pinnedDistrict=pinnedDistrict===String(district.id)?null:String(district.id);guidePairKey=null;syncLocationReading(readings[player.phase==='transition'?player.index:player.index-1]||null);dirty=true;};
+    const select=()=>selectDistrict(district.id);
     node.addEventListener('click',select);node.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();select();}});
+    node.addEventListener('pointerenter',()=>{hoveredDistrict=String(district.id);emphasizeDistrict();});
+    node.addEventListener('pointerleave',()=>{hoveredDistrict=null;emphasizeDistrict();});
     $('gallery-map-districts').append(node);guidePaths.set(String(district.id),node);
   }
-  const first=sequence.snapshots[0];
-  const commonTopology=sequence.snapshots.every(snapshot=>snapshot.indices.length===first.indices.length&&snapshot.indices.every((value,i)=>value===first.indices[i]));
-  preparedBoundaries=commonTopology?prepareDistrictBoundaries(base,first,interaction):null;
-  for(const district of preparedBoundaries?.districts||[]){
-    const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(district.positions,3).setUsage(THREE.DynamicDrawUsage));
-    const material=new THREE.LineBasicMaterial({color:0xd3dce1,transparent:true,opacity:.23,depthWrite:false,toneMapped:false});
-    const line=new THREE.LineSegments(geometry,material);line.frustumCulled=false;line.renderOrder=3;sculpture.add(line);districtLines.push({id:String(district.id),line});
+  for(const district of interaction?.districts||[]){
+    // The full source boundary also runs on the NON-observation plinth.
+    // It is geographic context at a fixed base height, never fabricated data.
+    const flat=[];
+    for(const polygon of district.polygons||[])for(const ring of [polygon.outer,...(polygon.holes||[])])for(let i=1;i<ring.length;i++)flat.push(ring[i-1][0],ring[i-1][1],.015,ring[i][0],ring[i][1],.015);
+    const baseLine=flat.length?geographicLine(new Float32Array(flat),1,0xb6c0c9,.42,2):null;
+    districtLines.push({id:String(district.id),line:null,underlay:null,baseLine});
   }
   guideCameraPoint=new THREE.Vector3();
 }
@@ -307,12 +365,21 @@ function syncLocationReading(reading){
   const highlighted=new Map(strong.map(entry=>[entry.id,entry]));
   if(pinnedDistrict){const selected=entries.find(entry=>entry.id===pinnedDistrict);if(selected)highlighted.set(selected.id,selected);}
   const allAnchors=guideRegion.webgl.district_anchors||[];
-  const anchorIds=[...new Set([...highlighted.keys(),...(pinnedDistrict?[pinnedDistrict]:[]),...guide.anchors.map(anchor=>String(anchor.id))])];
+  const anchorIds=[...new Set([...highlighted.keys(),...allAnchors.map(anchor=>String(anchor.id))])];
+  const referenceIds=new Set(guide.anchors.map(anchor=>String(anchor.id)));
   markers=[];$('gallery-markers').replaceChildren();$('gallery-leaders').replaceChildren();$('gallery-map-labels').replaceChildren();
   for(const id of anchorIds){
     const anchor=allAnchors.find(item=>String(item.id)===id);if(!anchor)continue;
     const entry=entries.find(item=>item.id===id),direction=entry?.delta>0?'gain':entry?.delta<0?'loss':'neutral';
-    const node=document.createElement('div');node.className=`gallery-marker ${entry?'is-reading':''} ${highlighted.has(id)?'is-highlight':''} marker-${direction}`;
+    const node=document.createElement('button');node.type='button';node.dataset.district=id;
+    node.className=`gallery-marker ${entry?'is-reading':''} ${highlighted.has(id)?'is-highlight':''} ${id===pinnedDistrict?'is-selected':''} marker-${direction}`;
+    node.setAttribute('aria-label',`${anchor.name} 경계 선택${entry?`, 평균 변화 ${signedQuantity(entry.delta)} nW/cm²/sr`:''}`);
+    node.setAttribute('aria-pressed',String(id===pinnedDistrict));
+    node.addEventListener('click',()=>selectDistrict(id));
+    node.addEventListener('pointerenter',()=>{hoveredDistrict=id;emphasizeDistrict();});
+    node.addEventListener('pointerleave',()=>{hoveredDistrict=null;emphasizeDistrict();});
+    node.addEventListener('focus',()=>{hoveredDistrict=id;emphasizeDistrict();});
+    node.addEventListener('blur',()=>{hoveredDistrict=null;emphasizeDistrict();});
     const name=document.createElement('span');name.textContent=anchor.name;node.append(name);
     if(entry){
       const amount=document.createElement('strong');amount.className='marker-amount';amount.textContent=signedQuantity(entry.delta);node.append(amount);
@@ -322,11 +389,13 @@ function syncLocationReading(reading){
     $('gallery-markers').append(node);
     const mapLabel=document.createElementNS('http://www.w3.org/2000/svg','text');
     const x=anchor.xyz[0]*guide.scale+guide.offsetX,y=guide.offsetY-anchor.xyz[1]*guide.scale;
-    mapLabel.setAttribute('x',x);mapLabel.setAttribute('y',y);mapLabel.setAttribute('class',`guide-name ${entry?'map-'+direction:''}`);mapLabel.textContent=anchor.name;$('gallery-map-labels').append(mapLabel);
+    mapLabel.setAttribute('x',x);mapLabel.setAttribute('y',y);mapLabel.setAttribute('class',`guide-name ${entry?'map-'+direction:''}`);mapLabel.textContent=anchor.name;
+    if(highlighted.has(id)||referenceIds.has(id))$('gallery-map-labels').append(mapLabel);
     let nearest=-1,distance=Infinity;const snapshot=sequence.snapshots[0];
     for(let i=0;i<snapshot.z.length;i++)if(snapshot.observed[i]){const d=(snapshot.positions[i*3]-anchor.xyz[0])**2+(snapshot.positions[i*3+1]-anchor.xyz[1])**2;if(d<distance){distance=d;nearest=i;}}
-    const leader=document.createElementNS('http://www.w3.org/2000/svg','line');leader.setAttribute('class',`leader-${direction}`);$('gallery-leaders').append(leader);
-    markers.push({node,anchor,nearest,leader,priority:id===pinnedDistrict?4:highlighted.has(id)?3:0});
+    const leader=document.createElementNS('http://www.w3.org/2000/svg','line');leader.setAttribute('class','geographic-leader');$('gallery-leaders').append(leader);
+    const dot=document.createElementNS('http://www.w3.org/2000/svg','circle');dot.setAttribute('class','geographic-anchor');dot.setAttribute('r','2.2');$('gallery-leaders').append(dot);
+    markers.push({id,node,anchor,nearest,leader,dot,priority:id===pinnedDistrict?5:highlighted.has(id)?4:referenceIds.has(id)?2:1});
   }
   for(const [id,node] of guidePaths){
     const entry=entries.find(item=>item.id===id),strength=entry?magnitudeStrength(entry.delta):0;
@@ -337,8 +406,10 @@ function syncLocationReading(reading){
     const district=guideRegion.districts.find(item=>String(item.id)===id);node.setAttribute('aria-label',`${district?.name||id} 위치와 평균 변화 보기${entry?`, 평균 변화 ${signedQuantity(entry.delta)} nW/cm²/sr`:''}`);
     const title=node.querySelector('title');if(title)title.textContent=entry?`${entry.name} · 평균 ${entry.from.toFixed(2)} → ${entry.to.toFixed(2)} · ${signedQuantity(entry.delta)} nW/cm²/sr`:district?.name||id;
   }
-  for(const {id,line} of districtLines){const entry=highlighted.get(id);line.material.color.set(entry?entry.delta>0?0xffcf70:0x78cbff:0xb0c2cd);line.material.opacity=entry ? .95 : .23;}
-  $('gallery-location-caption').textContent=reading?'지도·이름표: 구역 평균 변화량':'북쪽이 위입니다 · 구역을 눌러 위치를 찾아보세요';
+  emphasizeDistrict();
+  $('gallery-district').value=pinnedDistrict||'';
+  const selectedName=allAnchors.find(anchor=>String(anchor.id)===pinnedDistrict)?.name;
+  $('gallery-location-caption').textContent=selectedName?`${selectedName} 선택 · 흰 테두리로 위치 확인`:'이름·표면을 눌러 지역 경계 보기';
   const summary=reading?pairSummary(guideInteraction,observations[reading.from.index].year,observations[reading.to.index].year):null;
   $('gallery-reading-places').textContent=summary?`전체 평균 ${signedQuantity(summary.delta)}${summary.percent===null?'':` (${signedQuantity(summary.percent,1)}%)`}`:'';
   $('gallery-area').hidden=!summary;
@@ -347,37 +418,69 @@ function syncLocationReading(reading){
     $('gallery-area-text').textContent=`감소 ${summary.lower.toFixed(1)}% · 작은 차이 ${summary.small.toFixed(1)}% · 증가 ${summary.higher.toFixed(1)}%`;
   }
   $('gallery-scale').hidden=!reading;
-  $('gallery-height-key').textContent=reading?'높이 = 빛의 세기 · 색면과 선 = 변화량':'높이는 빛의 세기입니다. 다음 관측부터 변화량을 봅니다.';
+  $('gallery-height-key').textContent=reading?'높이 = 빛의 세기 · 색면·색선 = 변화량':'높이는 빛의 세기입니다. 다음 관측부터 변화량을 봅니다.';
 
 }
 function positionGuide(){
   if(!guide||!surface||!sculpture)return;
   const {width,height}=host.getBoundingClientRect(),positions=surface.body.geometry.attributes.position.array;
+  const origin=$('gallery-markers').getBoundingClientRect();
+  const reserved=['.gallery-header','.gallery-reading','.gallery-locator','.gallery-scale','.gallery-note'].map(selector=>document.querySelector(selector)).filter(node=>node&&!node.hidden).map(node=>{const r=node.getBoundingClientRect();return {left:r.left-origin.left-7,right:r.right-origin.left+7,top:r.top-origin.top-6,bottom:r.bottom-origin.top+6};});
   const placed=[];
-  for(const {node,anchor,nearest,leader,priority} of [...markers].sort((a,b)=>b.priority-a.priority)){
+  for(const {node,anchor,nearest,leader,dot,priority} of [...markers].sort((a,b)=>b.priority-a.priority)){
     const z=nearest>=0?positions[nearest*3+2]:0;
     guideCameraPoint.set(anchor.xyz[0],anchor.xyz[1],z+.20).add(sculpture.position).project(camera);
     const anchorX=(guideCameraPoint.x+1)*width/2+host.offsetLeft,anchorY=(1-guideCameraPoint.y)*height/2;
     node.hidden=false;const w=node.offsetWidth||100,h=node.offsetHeight||28;
     const x=Math.max(w/2+10,Math.min(width+host.offsetLeft-w/2-10,anchorX));
-    const topLimit=width<760?280:150;
-    const candidates=[0,-h-8,h+8,-2*h-16,2*h+16].map(shift=>Math.max(topLimit+h,Math.min(height-45,anchorY+shift)));
+    // Names remain centered on their real district anchors whenever possible.
+    // Short displaced labels keep a visible endpoint and leader to that anchor.
+    const offsets=[[0,0],[0,-h-6],[0,h+6],[-w*.8,0],[w*.8,0],[-w*.65,-h-6],[w*.65,-h-6],[-w*.65,h+6],[w*.65,h+6],[0,-2*h-12],[0,2*h+12],[-w*1.2,-h-6],[w*1.2,-h-6]];
     let chosen=null;
-    for(const y of candidates){const rect={left:x-w/2,right:x+w/2,top:y-h,bottom:y};if(!placed.some(r=>rect.left<r.right+5&&rect.right>r.left-5&&rect.top<r.bottom+5&&rect.bottom>r.top-5)){chosen={y,rect};break;}}
+    for(const [dx,dy] of offsets){
+      const cx=x+dx,y=anchorY+dy,rect={left:cx-w/2,right:cx+w/2,top:y-h,bottom:y};
+      if(rect.left<8||rect.right>width+host.offsetLeft-8||rect.top<125||rect.bottom>height-32)continue;
+      if([...reserved,...placed].some(r=>rect.left<r.right+4&&rect.right>r.left-4&&rect.top<r.bottom+4&&rect.bottom>r.top-4))continue;
+      chosen={x:cx,y,rect};break;
+    }
     node.hidden=guideCameraPoint.z< -1||guideCameraPoint.z>1||anchorX<0||anchorX>width||anchorY<0||anchorY>height||!chosen;
-    leader.style.display=node.hidden?'none':'';
+    leader.style.display=dot.style.display=node.hidden?'none':'';
     if(node.hidden)continue;
-    node.style.transform=`translate(${x}px,${chosen.y}px) translate(-50%,-100%)`;placed.push(chosen.rect);
-    leader.setAttribute('x1',anchorX);leader.setAttribute('y1',anchorY);leader.setAttribute('x2',x);leader.setAttribute('y2',chosen.y);
+    node.style.transform=`translate(${chosen.x}px,${chosen.y}px) translate(-50%,-100%)`;placed.push(chosen.rect);
+    const endpointX=Math.max(chosen.rect.left,Math.min(chosen.rect.right,anchorX)),endpointY=Math.max(chosen.rect.top,Math.min(chosen.rect.bottom,anchorY));
+    leader.setAttribute('x1',anchorX);leader.setAttribute('y1',anchorY);leader.setAttribute('x2',endpointX);leader.setAttribute('y2',endpointY);
+    const displaced=Math.hypot(endpointX-anchorX,endpointY-anchorY)>6;
+    leader.style.opacity=displaced?'.85':'0';dot.style.opacity=displaced?'1':'0';
+    dot.setAttribute('cx',anchorX);dot.setAttribute('cy',anchorY);
   }
 }
 function updateGuideSurface(){
-  if(!preparedBoundaries||!surface)return;
+  if(!surface||!guideInteraction)return;
   const compatible=player.phase!=='transition'||sequence.motions[player.index]?.compatible;
-  for(const {line} of districtLines)line.visible=compatible;
+  for(const {line,underlay} of districtLines){if(line)line.visible=compatible;if(underlay)underlay.visible=compatible;}
   if(!compatible)return;
+  // Diagonals may change even when coverage is identical. Rebuild the exact
+  // triangle weights when the displayed index changes, never every animation frame.
+  if(boundaryIndex!==surface.index){
+    boundaryIndex=surface.index;
+    if(!boundaryCache.has(boundaryIndex)){
+      const snapshot=sequence.snapshots.find(item=>item.indices===boundaryIndex);
+      boundaryCache.set(boundaryIndex,snapshot?prepareDistrictBoundaries(boundaryBase,snapshot,guideInteraction):null);
+    }
+    preparedBoundaries=boundaryCache.get(boundaryIndex);
+    for(const entry of districtLines){
+      for(const key of ['line','underlay'])if(entry[key]){sculpture.remove(entry[key]);entry[key].geometry.dispose();entry[key].material.dispose();entry[key]=null;}
+      const district=preparedBoundaries?.districts.find(item=>item.id===entry.id);
+      if(district?.positions.length){
+        entry.underlay=geographicLine(district.positions,3,0x030609,.7,3);
+        entry.line=geographicLine(district.positions,1.2,0xe4edf2,.7,4);
+      }
+    }
+    emphasizeDistrict();
+  }
+  if(!preparedBoundaries)return;
   const valid=updateDistrictBoundaries(preparedBoundaries,surface.body.geometry.attributes.position.array);
-  for(const {line} of districtLines){line.visible=!!valid;line.geometry.attributes.position.needsUpdate=!!valid;}
+  for(const entry of districtLines)for(const line of [entry.line,entry.underlay])if(line){line.visible=!!valid;line.geometry.attributes.instanceStart.data.needsUpdate=!!valid;}
 }
 function resetView() {
   if(!home)return;

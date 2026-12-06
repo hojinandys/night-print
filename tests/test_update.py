@@ -105,7 +105,7 @@ class UpdateTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'dependency'):update.validate_site(d/'stage')
 
     def test_gallery_and_records_dependencies_are_required_together(self):
-        for name in ('records.html','gallery.js','gallery.css','gallery-geometry.mjs','gallery-surface.mjs','gallery-reading.mjs','gallery-boundaries.mjs','gallery-magnitude.mjs','gallery-playback.mjs'):
+        for name in ('records.html','gallery.js','gallery.css','gallery-geometry.mjs','gallery-surface.mjs','gallery-reading.mjs','gallery-boundaries.mjs','gallery-magnitude.mjs','gallery-geography.mjs','gallery-playback.mjs'):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as d:
                 staged=Path(d)/'stage';fake_site(staged);interactive_files(staged)
                 (staged/name).unlink()
@@ -130,7 +130,7 @@ class UpdateTests(unittest.TestCase):
             (source/'assets/geometry').mkdir(parents=True);(source/'assets/geometry/old.bin.gz').write_bytes(b'old observation')
             update.copy_interactive_viewer(source,destination)
             self.assertTrue(all((destination/f).exists() for f in update.VIEWER_FILES))
-            for name in ('records.html','gallery.js','gallery.css','gallery-geometry.mjs','gallery-surface.mjs','gallery-reading.mjs','gallery-boundaries.mjs','gallery-magnitude.mjs','gallery-playback.mjs'):
+            for name in ('records.html','gallery.js','gallery.css','gallery-geometry.mjs','gallery-surface.mjs','gallery-reading.mjs','gallery-boundaries.mjs','gallery-magnitude.mjs','gallery-geography.mjs','gallery-playback.mjs'):
                 self.assertEqual((destination/name).read_bytes(),(source/name).read_bytes())
             self.assertTrue((destination/'vendor/extra-license.txt').is_file())
             self.assertFalse((destination/'assets/geometry').exists())
