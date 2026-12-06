@@ -5,6 +5,7 @@ import { createObservationCache } from './observation-cache.mjs';
 import { createPlayback } from './playback.mjs';
 import { createPlaybackSpeed, PLAYBACK_SPEED_KEY } from './playback-speed.mjs?v=a439b2ea390b';
 import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary } from './place-stories.mjs?v=8a5b4c065740';
+import { requestedPlaceStory } from './read-study-story.mjs?v=03f405bbd760';
 (() => {
   const $ = (id) => document.getElementById(id);
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -960,6 +961,13 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
     if (requested === 'all' || data.regions.some(item => item.id === requested)) return requested;
     return data.regions.find(item => item.id === 'seoul')?.id || data.regions[0].id;
   }
+  function openRequestedPlaceStory(data, location = window.location) {
+    const story = requestedPlaceStory(data, location.search);
+    if (!story) return false;
+    selectPlaceStory(story.id);
+    $('place-story-panel').scrollIntoView({ behavior: 'instant', block: 'start' });
+    return true;
+  }
   function configureEdition() {
     const data = state.data, source = data.source || {}, isMonthly = monthly();
     document.body.classList.toggle('monthly-edition', isMonthly);
@@ -1027,6 +1035,7 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
   }
   function initialize(data, refreshing = false) {
     if (!Array.isArray(data.years) || !data.years.length || !Array.isArray(data.regions) || data.regions.length !== 3) throw new Error('Invalid artwork manifest');
+    const initialLoad = !state.data;
     cancelYearPresentation(); cancelPendingComparison();
     clearPlaceStory();
     if (!state.data) state.region = initialRegion(data);
@@ -1043,6 +1052,7 @@ import { eligiblePlaceStories, placeStoryScene, projectPlace, observationSummary
     $('load-state').hidden = true; $('load-error').hidden = true; $('timeline').hidden = false; $('artwork').setAttribute('aria-busy', 'false');
     $('start-guide').disabled = false; $('regional-guide').disabled = false;
     configureEdition(); updateMetadata(); render();
+    if (initialLoad) openRequestedPlaceStory(data);
     if (refreshing) { $('update-notice').hidden = false; $('update-notice').textContent = `${periodName(data.years.at(-1))}까지의 검증된 관측으로 작품이 갱신되었습니다.`; announce($('update-notice').textContent); }
   }
   async function loadData() {

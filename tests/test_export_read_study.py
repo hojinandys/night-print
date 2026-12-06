@@ -52,6 +52,7 @@ def fixture(path):
                'coordinates': coords, 'grid': {'rows': 2, 'columns': 3, 'cell_m': 500, 'transform': [500, 0, 0, 0, -500, 1000, 0, 0, 1]},
                'interaction_url': region['interaction_url'], 'districts': districts, 'cells': cells,
                'mask': copy.deepcopy(exporter.MASK), 'magnitude_scale': copy.deepcopy(exporter.MAGNITUDE),
+               'context': exporter.build_geography_context('test', coords),
                'source': {**provenance, 'interaction_sha256': ''}}
     manifest = {'years': years, 'units': interaction['units'], 'regions': [region],
                 'experience': {'schema': 1, 'files': [{'region': 'test', 'url': region['interaction_url']}]},

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateCells, observation, glyphSize, signOfChange, districtCells, mapBounds, hitCell } from '../dist/read-study-model.mjs';
+import { validateCells, observation, glyphSize, signOfChange, districtCells, mapBounds, hitCell, GLYPH_BANDS, magnitudeBand, interpolateGlyph, largestPolygon } from '../dist/read-study-model.mjs';
 
 const near = (actual, expected, tolerance = 1e-12) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} differs from ${expected}`);
 const grid = () => ({
@@ -25,7 +25,22 @@ test('the neutral band is inclusive and the first actual change outside it gets 
   }
 });
 
-test('equal signed magnitudes occupy equal triangle areas and large changes saturate without overlapping cells', () => {
+test('absolute magnitude classes have inclusive upper bounds and one immutable scale for both signs', () => {
+  assert.ok(Object.isFrozen(GLYPH_BANDS));
+  assert.deepEqual(GLYPH_BANDS.map(b => b.width), [.26,.40,.55,.69,.82]);
+  for (const [i,band] of GLYPH_BANDS.entries()) {
+    assert.ok(Object.isFrozen(band));
+    assert.equal(magnitudeBand(band.min + .00001),band);
+    assert.equal(magnitudeBand(-band.sample),band);
+    if (Number.isFinite(band.max)) {
+      assert.equal(magnitudeBand(band.max),band);
+      assert.equal(magnitudeBand(band.max + .00001),GLYPH_BANDS[i+1]);
+    }
+  }
+  for (const value of [0,.5,-.5,NaN,Infinity,-Infinity]) assert.equal(magnitudeBand(value),null);
+});
+
+test('equal signed classes occupy equal triangle areas with visible width differences and no cell overlap', () => {
   const triangleArea = width => Math.sqrt(3) / 4 * width * width;
   for (const step of [.03, .2, 1, 6]) {
     let previous = 0;
@@ -34,14 +49,63 @@ test('equal signed magnitudes occupy equal triangle areas and large changes satu
       assert.ok(positive >= previous && positive <= step * .82 + 1e-12);
       near(triangleArea(positive), triangleArea(negative)); previous = positive;
     }
-    near(glyphSize(20, step), step * .82); near(glyphSize(200, step), glyphSize(20, step));
-    // Area, rather than width, carries the asinh response. A direct width
-    // mapping would exaggerate large changes by squaring the intended ratio.
-    near(triangleArea(glyphSize(5, step)) / triangleArea(glyphSize(1, step)), Math.asinh(5) / Math.asinh(1));
+    near(glyphSize(20, step), step * .69); near(glyphSize(200, step), step * .82);
+    near(glyphSize(1,step),glyphSize(2,step));
+    near(glyphSize(2.00001,step),step*.40);
+    near(glyphSize(25,step),glyphSize(200,step));
+    assert.ok(glyphSize(7,step) > glyphSize(1,step)*2, 'Intermediate and small classes are distinct');
+    assert.ok(glyphSize(200,step)*Math.sqrt(3)/3 < step/2, 'Even the furthest triangle tip stays inside its source cell');
     near(glyphSize(5, step) / step, glyphSize(5, 1));
   }
   for (const invalid of [NaN, Infinity, -Infinity]) assert.equal(glyphSize(invalid, 1), 0);
   for (const invalid of [0, -1, NaN, Infinity]) assert.equal(glyphSize(5, invalid), 0);
+});
+
+test('glyph transitions preserve exact observation endpoints and fixed-baseline direction', () => {
+  for (const from of [-25,-5,-.5,0,.25,1,8,25]) for (const to of [-30,-2,-.25,0,.5,3,20,30]) {
+    for (const [t,delta] of [[0,from],[1,to]]) assert.deepEqual(interpolateGlyph(from,to,t,10),{delta,sign:signOfChange(delta),size:glyphSize(delta,10)});
+    for (const t of [.1,.3,.5,.8]) {
+      const shape=interpolateGlyph(from,to,t,10);
+      near(shape.delta,from*(1-t)+to*t);
+      assert.equal(shape.sign,signOfChange(shape.delta));
+      assert.ok(Number.isFinite(shape.size) && shape.size>=0 && shape.size<=8.2+1e-12);
+      const reverse=interpolateGlyph(-from,-to,t,10);
+      near(reverse.size,shape.size);
+      assert.equal(reverse.sign,shape.sign ? -shape.sign : 0);
+    }
+  }
+  const decreasingPositive=interpolateGlyph(7,1,.5,10);
+  assert.equal(decreasingPositive.sign,1, 'A declining positive change remains an increase against the fixed baseline');
+  near(decreasingPositive.size,(5.5+2.6)/2);
+});
+
+test('opposite directions shrink to zero at the actual neutral crossing then grow on the other side', () => {
+  near(interpolateGlyph(3,-7,.1,10).size,4*(2-.5)/(3-.5));
+  for (const t of [.25,.3,.35]) {
+    const shape=interpolateGlyph(3,-7,t,10);
+    assert.equal(shape.sign,0); assert.equal(shape.size,0);
+  }
+  const emerging=interpolateGlyph(3,-7,.4,10);
+  near(emerging.delta,-1); assert.equal(emerging.sign,-1);
+  near(emerging.size,5.5*(1-.5)/(7-.5));
+  assert.ok(interpolateGlyph(3,-7,.25-1e-8,10).size < 1e-6);
+  assert.ok(interpolateGlyph(3,-7,.35+1e-8,10).size < 1e-6);
+  assert.equal(interpolateGlyph(0,2,.25,10).size,0);
+  near(interpolateGlyph(0,2,.5,10).size,2.6*(1-.5)/(2-.5));
+  assert.equal(interpolateGlyph(2,0,.75,10).size,0);
+  assert.equal(interpolateGlyph(-.4,.4,.6,10).size,0);
+});
+
+test('glyph transition clamping and invalid input cannot produce invalid shapes', () => {
+  assert.deepEqual(interpolateGlyph(3,-2,-1,10),interpolateGlyph(3,-2,0,10));
+  assert.deepEqual(interpolateGlyph(3,-2,2,10),interpolateGlyph(3,-2,1,10));
+  assert.deepEqual(interpolateGlyph(3,-2,NaN,10),interpolateGlyph(3,-2,0,10));
+  for (const invalid of [NaN,Infinity,-Infinity,null,undefined]) {
+    assert.deepEqual(interpolateGlyph(invalid,2,.5,10),{delta:0,sign:0,size:0});
+    assert.deepEqual(interpolateGlyph(2,invalid,.5,10),{delta:0,sign:0,size:0});
+  }
+  for (const step of [0,-1,NaN,Infinity]) assert.equal(interpolateGlyph(2,3,.5,step).size,0);
+  const same=interpolateGlyph(2,2,.4,10); near(same.delta,2); near(same.size,2.6);
 });
 
 test('observation reads the fixed first baseline and conserves observed area rather than counting cells', () => {
@@ -112,11 +176,33 @@ test('bounds include whole cells and picking respects their boundary, selected d
   assert.equal(hitCell(districtCells(cells, 'one'), 1, 0, 1), null, 'An unselected neighboring cell cannot be pinned');
 });
 
+test('main-island camera selection uses outer area regardless of island order, ring winding or holes', () => {
+  const island = freeze({outer:[[0,0],[9,0],[9,4],[0,4]],holes:[[[1,1],[8,1],[8,3],[1,3]]]}),
+    northIslet = freeze({outer:[[3,12],[4,12],[4,13],[3,13],[3,12]],holes:[]}),
+    eastIslet = freeze({outer:[[11,1],[11,2],[10,2],[10,1]],holes:[]});
+  const before = structuredClone([island,northIslet,eastIslet]);
+  assert.equal(largestPolygon([northIslet,island,eastIslet]),island);
+  assert.equal(largestPolygon([eastIslet,northIslet,island]),island);
+  const reversed = {outer:[...island.outer].reverse(),holes:[]};
+  assert.equal(largestPolygon([northIslet,reversed]),reversed);
+  assert.deepEqual([island,northIslet,eastIslet],before);
+});
+
+test('invalid or degenerate polygon shells cannot corrupt the camera target', () => {
+  const valid = {outer:[[0,0],[1,0],[0,1]]}, invalid = [null,{}, {outer:[]}, {outer:[[0,0],[1,1]]},
+    {outer:[[0,0],[1,1],[2,2]]}, {outer:[[0,0],[NaN,1],[1,0]]}, {outer:[[0,0],[1,Infinity],[1,0]]}];
+  for (const input of [null,undefined,{},[],invalid]) assert.equal(largestPolygon(input),null);
+  assert.equal(largestPolygon([...invalid,valid]),valid);
+});
+
 test('reading, selection and picking leave deeply frozen source observations unchanged', () => {
   const data = freeze(grid()), before = structuredClone(data);
   assert.equal(validateCells(data), data);
   const sample = observation(data, 2023), selected = districtCells(sample.cells, 'two');
   mapBounds(selected, 1); hitCell(selected, .5, 0, 1);
-  for (const cell of sample.cells) glyphSize(cell.delta, 1);
+  for (const cell of sample.cells) {
+    glyphSize(cell.delta, 1); magnitudeBand(cell.delta);
+    for (const t of [0,.25,.5,.75,1]) interpolateGlyph(0,cell.delta,t,1);
+  }
   assert.deepEqual(data, before);
 });

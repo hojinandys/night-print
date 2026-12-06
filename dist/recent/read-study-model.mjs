@@ -2,13 +2,46 @@ export const NEUTRAL = .5;
 export const SATURATION = 20;
 export const signOfChange = value => Math.abs(value) <= NEUTRAL ? 0 : Math.sign(value);
 
-// Equal filled area for equal positive/negative changes. The linear size is
-// the square root of the shared transformed area, never a city percentile.
+// Shared absolute-value classes, with inclusive upper bounds. Width carries
+// the class, not a claim of proportional area. Both directions use one scale.
+export const GLYPH_BANDS = Object.freeze([
+  {min:.5, max:2, width:.26, label:'0.5–2', sample:1},
+  {min:2, max:5, width:.40, label:'2–5', sample:3},
+  {min:5, max:10, width:.55, label:'5–10', sample:7},
+  {min:10, max:20, width:.69, label:'10–20', sample:15},
+  {min:20, max:Infinity, width:.82, label:'20 초과', sample:25},
+].map(Object.freeze));
+
+export function magnitudeBand(delta) {
+  if (!Number.isFinite(delta) || !signOfChange(delta)) return null;
+  return GLYPH_BANDS.find(band => Math.abs(delta) <= band.max);
+}
+
 export function glyphSize(delta, step) {
-  if (!Number.isFinite(delta) || !Number.isFinite(step) || step <= 0) return 0;
-  if (!signOfChange(delta)) return 0;
-  const area = Math.min(1, Math.asinh(Math.abs(delta)) / Math.asinh(SATURATION));
-  return step * .82 * Math.sqrt(area);
+  if (!Number.isFinite(step) || step <= 0) return 0;
+  return (magnitudeBand(delta)?.width || 0) * step;
+}
+
+// This interpolates display shapes between actual observations only. It does
+// not create observations or alter the fixed baseline. A declining positive
+// delta stays gold; direction changes only after passing the neutral band.
+export function interpolateGlyph(fromDelta, toDelta, t, step) {
+  if (![fromDelta,toDelta].every(Number.isFinite)) return {delta:0,sign:0,size:0};
+  const progress = Number.isFinite(t) ? Math.max(0,Math.min(1,t)) : 0;
+  const endpoint = delta => ({delta,sign:signOfChange(delta),size:glyphSize(delta,step)});
+  if (progress === 0) return endpoint(fromDelta);
+  if (progress === 1) return endpoint(toDelta);
+  const from = endpoint(fromDelta), to = endpoint(toDelta);
+  const delta = fromDelta * (1-progress) + toDelta * progress, sign = signOfChange(delta);
+  if (!sign) return {delta,sign:0,size:0};
+  if (from.sign === to.sign) return {delta,sign,size:from.size*(1-progress)+to.size*progress};
+  // Each side reaches zero exactly at its ±0.5 boundary, leaving a neutral
+  // interval before the other direction grows. This also handles neutral
+  // endpoints without division by zero or an instantaneous size jump.
+  const anchor = sign === from.sign ? from : to;
+  const excess = Math.abs(anchor.delta)-NEUTRAL;
+  const ratio = excess > 0 ? Math.max(0,Math.min(1,(Math.abs(delta)-NEUTRAL)/excess)) : 0;
+  return {delta,sign,size:anchor.size*ratio};
 }
 
 export function validateCells(data) {
@@ -45,6 +78,27 @@ export function mapBounds(cells, step) {
   let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
   for (const c of cells) {minX=Math.min(minX,c.x-step/2);maxX=Math.max(maxX,c.x+step/2);minY=Math.min(minY,c.y-step/2);maxY=Math.max(maxY,c.y+step/2);}
   return {minX,maxX,minY,maxY};
+}
+
+// A camera target only: choose the largest valid outer shell without removing
+// any observed islands or changing statistics. Holes do not alter this choice.
+export function largestPolygon(polygons) {
+  if (!Array.isArray(polygons)) return null;
+  let largest = null, largestArea = 0;
+  for (const polygon of polygons) {
+    const ring = polygon?.outer;
+    if (!Array.isArray(ring) || ring.length < 3 ||
+        !ring.every(point => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1]))) continue;
+    const [ox,oy] = ring[0];
+    let twiceArea = 0;
+    for (let i=0; i<ring.length; i++) {
+      const a=ring[i], b=ring[(i+1)%ring.length];
+      twiceArea += (a[0]-ox)*(b[1]-oy)-(b[0]-ox)*(a[1]-oy);
+    }
+    const area = Math.abs(twiceArea)/2;
+    if (Number.isFinite(area) && area > largestArea) {largest = polygon;largestArea = area;}
+  }
+  return largest;
 }
 
 export function hitCell(cells, x, y, step) {

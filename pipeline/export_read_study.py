@@ -10,11 +10,14 @@ import hashlib
 import json
 import math
 from pathlib import Path
+from geography_context import build as build_geography_context, validate as validate_geography_context
 
 
 MASK = {'kind': 'fixed_common_observation_area', 'excluded': 'omitted', 'zero_is_valid': True}
-MAGNITUDE = {'transform': 'asinh_abs_delta', 'neutral_delta': .5,
-             'full_area_delta': 20, 'clips_at_full_area': True}
+MAGNITUDE = {'transform': 'binned_abs_delta', 'neutral_delta': .5,
+             'upper_bounds': [2, 5, 10, 20, None],
+             'width_fractions': [.26, .40, .55, .69, .82],
+             'upper_inclusive': True, 'last_band': 'greater_than_20'}
 
 
 def read_json(path):
@@ -135,7 +138,8 @@ def build(project, out):
                                  'districts': '한 셀은 여러 행정구와 겹칠 수 있습니다. share는 셀의 지역 경계 내 면적 대비 비율입니다. 각 조각은 동일한 500m 셀 평균을 공유하며 별도 측정값이 아닙니다.',
                                  'center': 'x/y는 원 격자의 실제 중심입니다. 경계에 걸친 셀의 중심이 행정 경계 밖에 있을 수 있습니다.',
                                  'missing': '생략된 셀은 이 판의 공통 관측에서 제외됐습니다. 실제 관측값 0과 다릅니다.',
-                                 'magnitude': '모든 지역에 같은 크기 척도를 씁니다. |차이| 20 이상은 최대 도형 면적으로 제한하지만 원래 값은 보존합니다. ±0.5는 감상 기준이며 측정오차나 통계적 유의성 기준이 아닙니다.'},
+                                 'magnitude': '모든 지역에 같은 다섯 크기 구간을 씁니다. |차이| 0.5 초과–2 이하, 2 초과–5 이하, 5 초과–10 이하, 10 초과–20 이하, 20 초과를 구별하며 원래 값은 보존합니다. 크기는 구간 기호이며 면적 정비례가 아닙니다. ±0.5는 감상 기준이며 측정오차나 통계적 유의성 기준이 아닙니다.'},
+                       'context': build_geography_context(rid, coordinates),
                        'source': {**hashes, 'interaction_sha256': interaction_hash}}
         destination = out / 'data' / f'read-study-{rid}.json'
         write_json(destination, payload, compact=True)
@@ -182,6 +186,7 @@ def validate(out):
         if data.get('source') != expected_source:
             raise ValueError('Cell-study provenance differs from its published observation edition.')
         coordinates, grid = data['coordinates'], data['grid']
+        validate_geography_context(data.get('context'), rid, coordinates)
         rows, columns, transform = grid['rows'], grid['columns'], grid['transform']
         if (not integer(rows) or not integer(columns) or rows <= 0 or columns <= 0 or grid.get('cell_m') != 500
                 or not isinstance(transform, list) or len(transform) != 9 or not all(map(finite, transform))

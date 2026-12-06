@@ -4656,20 +4656,20 @@
       {
         "region": "seoul",
         "url": "data/read-study-seoul.json",
-        "sha256": "c8188357f89b8391b57fdf7dce8087144774a45c7b012e826aba3596114cac41",
-        "bytes": 603199
+        "sha256": "b6dffe1f012f9b6abdeeb168354ae2ebfba88a81fed503c3a392a0074e38e74e",
+        "bytes": 605892
       },
       {
         "region": "busan",
         "url": "data/read-study-busan.json",
-        "sha256": "a502d6b3461c7ea76c0c448bfd2a2adc3210e4a753cfd5498eb04723efb9db7e",
-        "bytes": 738145
+        "sha256": "3cf4028482c1c972d528e3b0916b14acdd9f3e80cec1b945a9ece6609003aa8d",
+        "bytes": 813187
       },
       {
         "region": "jeju",
         "url": "data/read-study-jeju.json",
-        "sha256": "f35dbf3773362422fadd81872363976de76cd2c3b8dd9c337c81a480caee886a",
-        "bytes": 1574123
+        "sha256": "b876ea9f527897d0b008566a405f75ffed29acf333e4028bf95ae7ba46312474",
+        "bytes": 1668100
       }
     ]
   }
