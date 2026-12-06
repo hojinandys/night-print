@@ -78,7 +78,7 @@ def update_lock(path):
         yield
     finally:path.unlink(missing_ok=True)
 
-VIEWER_FILES=('records.html','gallery.js','gallery.css','gallery-geometry.mjs','gallery-surface.mjs','gallery-reading.mjs','gallery-boundaries.mjs','gallery-magnitude.mjs','gallery-geography.mjs','gallery-baseline.mjs','change-study.html','change-study.css','change-study.js','gallery-playback.mjs','viewer3d.js','surface-transition.mjs','light-memory.mjs','light-trace-flow.mjs','story.mjs','place-stories.mjs','place-story-data.mjs','immersive-focus.mjs','observation-cache.mjs','playback.mjs','playback-speed.mjs','vendor/three.module.js','vendor/three.core.js',
+VIEWER_FILES=('records.html','gallery.js','gallery.css','gallery-geometry.mjs','gallery-surface.mjs','gallery-reading.mjs','gallery-boundaries.mjs','gallery-magnitude.mjs','gallery-geography.mjs','gallery-baseline.mjs','change-study.html','change-study.css','change-study.js','read-study.html','read-study.css','read-study.js','read-study-model.mjs','gallery-playback.mjs','viewer3d.js','surface-transition.mjs','light-memory.mjs','light-trace-flow.mjs','story.mjs','place-stories.mjs','place-story-data.mjs','immersive-focus.mjs','observation-cache.mjs','playback.mjs','playback-speed.mjs','vendor/three.module.js','vendor/three.core.js',
               'vendor/OrbitControls.js','vendor/RoomEnvironment.js',
               'vendor/LineSegments2.js','vendor/LineSegmentsGeometry.js','vendor/LineMaterial.js',
               'vendor/THREE-LICENSE.txt')
@@ -107,7 +107,12 @@ def validate_interactive_art(dist,manifest,required=False):
         if not path.is_relative_to(dist.resolve()) or not path.is_file() or path.stat().st_size==0:
             raise ValueError(f'Missing interactive viewer dependency: {relative}')
     from export_web3d import validate
-    return validate(dist,expected_years=manifest['years'])
+    result=validate(dist,expected_years=manifest['years'])
+    # The map reads the exact observation grid, not the display mesh. Both
+    # representations must validate before either edition can be published.
+    from export_read_study import validate as validate_read_study
+    validate_read_study(dist)
+    return result
 
 def validate_site(dist,expected_years=None):
     dist=Path(dist);manifest=read_json(dist/'data/manifest.json')
@@ -223,6 +228,8 @@ def build_edition(plan,blender,source_project=None,cpu=False,size=1920,samples=2
     run([sys.executable,stage/'pipeline/export_web3d.py','--project',stage,'--out',stage/'dist','--blender',blender],cwd=stage)
     from export_experience import build as build_experience
     build_experience(stage,stage/'dist')
+    from export_read_study import build as build_read_study
+    build_read_study(stage,stage/'dist')
     validate_interactive_art(stage/'dist',read_json(manifest_path),required=True)
     if plan['historical_replay']:
         destination=Path(replay_destination).resolve() if replay_destination else runtime/'replay'/str(plan['years'][-1])

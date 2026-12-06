@@ -97,6 +97,19 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual((old/'index.html').read_text(),'old')
             validator.assert_called_once_with(new,expected_years=[2015,2016])
 
+    def test_incomplete_observation_map_data_preserves_previous_site(self):
+        with tempfile.TemporaryDirectory() as d:
+            d=Path(d);old=d/'dist';new=d/'stage';fake_site(old);fake_site(new,tag='new');interactive_files(new)
+            geometry_validator=Mock(return_value={'status':'valid'})
+            grid_validator=Mock(side_effect=ValueError('Missing 500m observation grid'))
+            with patch.dict(sys.modules,{'export_web3d':SimpleNamespace(validate=geometry_validator),
+                                         'export_read_study':SimpleNamespace(validate=grid_validator)}):
+                with self.assertRaisesRegex(ValueError,'500m observation grid'):
+                    update.promote(new,old,d/'history')
+            self.assertEqual((old/'index.html').read_text(),'old')
+            self.assertEqual((new/'index.html').read_text(),'new')
+            grid_validator.assert_called_once_with(new)
+
     def test_missing_vendor_blocks_3d_publication(self):
         for module in ('OrbitControls.js','LineSegments2.js','LineSegmentsGeometry.js','LineMaterial.js'):
             with self.subTest(module=module), tempfile.TemporaryDirectory() as d:
@@ -105,7 +118,7 @@ class UpdateTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'dependency'):update.validate_site(d/'stage')
 
     def test_gallery_and_records_dependencies_are_required_together(self):
-        for name in ('records.html','gallery.js','gallery.css','gallery-geometry.mjs','gallery-surface.mjs','gallery-reading.mjs','gallery-boundaries.mjs','gallery-magnitude.mjs','gallery-geography.mjs','gallery-baseline.mjs','change-study.html','change-study.css','change-study.js','gallery-playback.mjs'):
+        for name in ('records.html','gallery.js','gallery.css','gallery-geometry.mjs','gallery-surface.mjs','gallery-reading.mjs','gallery-boundaries.mjs','gallery-magnitude.mjs','gallery-geography.mjs','gallery-baseline.mjs','change-study.html','change-study.css','change-study.js','read-study.html','read-study.css','read-study.js','read-study-model.mjs','gallery-playback.mjs'):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as d:
                 staged=Path(d)/'stage';fake_site(staged);interactive_files(staged)
                 (staged/name).unlink()
@@ -126,11 +139,13 @@ class UpdateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             d=Path(d);source=d/'source';destination=d/'copy';fake_site(source);interactive_files(source)
             for name in ['app.js','style.css']:(source/name).write_text(name)
+            for name in ('read-study.html','read-study.css','read-study.js','read-study-model.mjs'):
+                (source/name).write_text('specific content for '+name,encoding='utf-8')
             (source/'vendor/extra-license.txt').write_text('extra vendor license')
             (source/'assets/geometry').mkdir(parents=True);(source/'assets/geometry/old.bin.gz').write_bytes(b'old observation')
             update.copy_interactive_viewer(source,destination)
             self.assertTrue(all((destination/f).exists() for f in update.VIEWER_FILES))
-            for name in ('records.html','gallery.js','gallery.css','gallery-geometry.mjs','gallery-surface.mjs','gallery-reading.mjs','gallery-boundaries.mjs','gallery-magnitude.mjs','gallery-geography.mjs','gallery-baseline.mjs','change-study.html','change-study.css','change-study.js','gallery-playback.mjs'):
+            for name in ('records.html','gallery.js','gallery.css','gallery-geometry.mjs','gallery-surface.mjs','gallery-reading.mjs','gallery-boundaries.mjs','gallery-magnitude.mjs','gallery-geography.mjs','gallery-baseline.mjs','change-study.html','change-study.css','change-study.js','read-study.html','read-study.css','read-study.js','read-study-model.mjs','gallery-playback.mjs'):
                 self.assertEqual((destination/name).read_bytes(),(source/name).read_bytes())
             self.assertTrue((destination/'vendor/extra-license.txt').is_file())
             self.assertFalse((destination/'assets/geometry').exists())

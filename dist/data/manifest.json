@@ -4852,7 +4852,8 @@
           ]
         }
       },
-      "interaction_url": "assets/interaction/seoul.json"
+      "interaction_url": "assets/interaction/seoul.json",
+      "read_study_url": "data/read-study-seoul.json"
     },
     {
       "full_name": "부산광역시",
@@ -8634,7 +8635,8 @@
           ]
         }
       },
-      "interaction_url": "assets/interaction/busan.json"
+      "interaction_url": "assets/interaction/busan.json",
+      "read_study_url": "data/read-study-busan.json"
     },
     {
       "full_name": "제주특별자치도",
@@ -10834,7 +10836,8 @@
           ]
         }
       },
-      "interaction_url": "assets/interaction/jeju.json"
+      "interaction_url": "assets/interaction/jeju.json",
+      "read_study_url": "data/read-study-jeju.json"
     }
   ],
   "location_map_url": "assets/location_map.png",
@@ -10889,6 +10892,29 @@
         "url": "assets/interaction/jeju.json",
         "bytes": 372106,
         "sha256": "57c57a5f3d20e83c7974c85e3e26998296ffa31fd0296a6636f81ccedcf1135d"
+      }
+    ]
+  },
+  "read_study": {
+    "schema": 1,
+    "files": [
+      {
+        "region": "seoul",
+        "url": "data/read-study-seoul.json",
+        "sha256": "ae8c569918123243ad1403a77f7466a2bcc423aeb20d6ae2de4f6d419c2068f6",
+        "bytes": 907418
+      },
+      {
+        "region": "busan",
+        "url": "data/read-study-busan.json",
+        "sha256": "91f668534792529f78547a3f2d8082eafb7b4b52147a07f1127a644398da37f3",
+        "bytes": 1022772
+      },
+      {
+        "region": "jeju",
+        "url": "data/read-study-jeju.json",
+        "sha256": "9206fc40fdabc2e3e5dcfe7f152d4a45e8d646cdd0a882fb63250b56530ff932",
+        "bytes": 2325442
       }
     ]
   }

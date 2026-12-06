@@ -302,6 +302,8 @@ def build(plan, nasa_root, blender, source_project=None, cpu=False, samples=24, 
     run([sys.executable,stage/'pipeline/export_web3d.py','--project',stage,'--out',dist,'--blender',blender],stage)
     from export_experience import build as build_experience
     build_experience(stage,dist)
+    from export_read_study import build as build_read_study
+    build_read_study(stage,dist)
     validate_interactive_art(dist,read_json(dist/'data/manifest.json'),required=True)
     target = Path(destination).resolve() if destination else ROOT / 'dist/recent'
     from edition_history import prepare as prepare_history

@@ -49,6 +49,7 @@ jobs:
         run: |
           python -m unittest discover -s tests -p test_edition_history.py -v
           python -m unittest discover -s tests -p test_export_experience.py -v
+          python -m unittest discover -s tests -p test_export_read_study.py -v
       - name: Retain the existing edition without download credentials
         if: steps.detect.outputs.needs_build == 'true' && steps.detect.outputs.credentials_available != 'true'
         run: python pipeline/build_recent.py record-status --state needs_credentials

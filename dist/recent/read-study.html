@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>밤의 지문 — 빛이 바뀐 자리</title>
+  <link rel="stylesheet" href="./read-study.css?v=dc959e71bea9">
+  <script type="module" src="./read-study.js?v=3c442900b4ac"></script>
+</head>
+<body>
+  <header class="masthead"><a href="./">밤의 지문</a><span>빛을 읽는 새로운 표현</span><a class="old-view" href="./change-study.html">이전 3D 표면 ↗</a></header>
+  <main>
+    <section class="intro"><div><p class="eyebrow">같은 장소의 두 밤</p><h1>빛이 바뀐 자리</h1><p class="lead">어디가 밝아지고, 어디가 어두워졌을까.</p></div><nav class="cities" aria-label="감상할 지역"><button data-region="seoul" aria-pressed="true">서울</button><button data-region="busan" aria-pressed="false">부산</button><button data-region="jeju" aria-pressed="false">제주</button></nav></section>
+    <div class="art-layout">
+      <section class="map-section" aria-label="실제 500m 집계값의 변화 지도">
+        <div class="map-heading"><span id="map-title">서울 전체</span><span id="map-period"></span><button id="reset-map" hidden>전체로 돌아가기</button></div>
+        <div class="map-stage" id="map-stage"><canvas id="light-map" aria-label="불러오는 중" role="img"></canvas><svg id="geo-layer" aria-hidden="true"></svg><div id="map-labels" role="group" aria-label="지역 선택"></div><span class="north">N ↑</span><p id="map-status" role="status">실제 관측을 불러오고 있습니다.</p><button id="retry" hidden>다시 불러오기</button></div>
+        <p class="map-caption">위치는 지도 그대로. 한 표식은 <b>500m 단위 집계</b>입니다.<span>지역 이름을 누르면 그 안의 변화를 크게 볼 수 있습니다.</span></p>
+      </section>
+      <aside class="reading">
+        <section class="key"><p class="eyebrow">모양부터 읽어 보세요</p><p class="cell-key">표식 하나 = <b>500m 단위 집계</b></p><div class="direction gain"><span class="triangle up"></span><div><strong>밝아진 자리</strong><span>첫 관측보다 빛이 늘었습니다.</span></div></div><div class="direction loss"><span class="triangle down"></span><div><strong>어두워진 자리</strong><span>첫 관측보다 빛이 줄었습니다.</span></div></div><div class="size-key"><p>표식이 클수록 변화가 큽니다.</p><svg id="size-key" viewBox="0 0 250 76" aria-label="같은 크기는 같은 변화량. 1, 5, 20 이상"></svg><p class="unit">변화량 · nW/cm²/sr</p></div><p class="quiet"><i></i>회색 점은 변화가 작은 곳입니다.<br><span>±0.5 이내 · 통계적 유의성을 뜻하지 않습니다.</span></p><p class="missing-key">공통 관측이 없는 칸은 비워 둡니다.</p></section>
+        <section class="place-story" aria-live="polite"><p class="eyebrow" id="detail-kicker">지도에서 발견하기</p><h2 id="detail-title">한 도시 안에도<br>서로 다른 변화가 있습니다.</h2><p id="detail-body">금빛과 푸른빛이 모이는 자리를 비교해 보세요. 한 지역 안에 두 방향이 함께 나타날 수 있습니다.</p><div id="detail-values"></div><button id="clear-cell" hidden>선택 지우기</button><p class="detail-hint">표식을 누르면 그 자리의 두 관측값을 확인합니다.</p></section>
+      </aside>
+    </div>
+    <section class="timeline" aria-label="관측 시점 선택"><div><p class="eyebrow">첫 관측을 기준으로</p><p id="time-caption">실제로 관측한 시점을 선택합니다.</p></div><button id="play-years" aria-label="관측 시점 재생">▶ 연도 재생</button><div class="year-buttons" id="year-buttons" role="group" aria-label="관측 연도"></div><span id="playing-status" role="status"></span></section>
+    <details class="method"><summary>이 표현의 기준과 데이터 출처</summary><div><p>높이로 서로 가리던 표면을 정면의 지도와 표식으로 바꾼 시안입니다. 금빛 ▲는 증가, 푸른 ▼는 감소입니다. 두 방향 모두 같은 면적과 명암 규칙을 사용합니다. 표식 면적은 변화량 절댓값의 asinh 변환에 비례하며, 20 이상에서 최대 크기가 됩니다. 모든 지역·시점에서 같은 척도를 사용합니다. 지역별 화면 배율이 다르므로 지도 속 500m 간격을 기준으로 크기를 읽습니다.</p><p>3D 표면을 촘촘히 보간하기 전의 원래 500m 집계값을 사용합니다. 회색 점은 차이가 ±0.5 이내인 관측이며, 자료가 없는 곳은 표시하지 않습니다. 경계에 걸친 셀은 여러 행정구에 걸칠 수 있고, 그 값은 셀 전체의 평균입니다. 한 셀 내부의 가게·가로등별 변화를 구분하지 않습니다. 재생은 실제 관측 사이를 차례로 보여 주며, 짧은 크기 전환은 감상을 위한 연출입니다.</p><p id="source-note"></p><a href="./records.html">원자료·관측 기록 확인 ↗</a></div></details>
+  </main>
+</body>
+</html>

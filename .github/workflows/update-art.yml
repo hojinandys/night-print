@@ -46,6 +46,7 @@ jobs:
         run: |
           python -m unittest discover -s tests -p test_edition_history.py -v
           python -m unittest discover -s tests -p test_export_experience.py -v
+          python -m unittest discover -s tests -p test_export_read_study.py -v
       - name: Restore national source cache
         if: steps.detect.outputs.needs_build == 'true'
         uses: actions/cache@v4
