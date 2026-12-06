@@ -12,7 +12,7 @@ import { LineMaterial } from './vendor/LineMaterial.js';
 
 const $=id=>document.getElementById(id),host=$('study-canvas');
 const baselineHeightScale={value:1.6/Math.asinh(10)};
-const inspectionUniform={value:0};
+const decreaseTexture={value:null},decreaseDepth={value:null},decreaseSize={value:new THREE.Vector2(1,1)};
 const traceUniform={value:0}; // No legacy absolute-height memory in this study.
 const vertexData = `varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; varying vec2 vChange; attribute vec2 changeField; attribute vec3 lightField; attribute float materialHeight;`;
 const attachedTraceShader = `
@@ -35,10 +35,12 @@ function surfaceMaterial(ghost=false) {
   material.onBeforeCompile = shader => {
     shader.uniforms.uTrace = traceUniform;
     shader.uniforms.uBaselineScale = baselineHeightScale;
-    shader.uniforms.uInspect = inspectionUniform;
+    shader.uniforms.uDecreaseTexture = decreaseTexture;
+    shader.uniforms.uDecreaseDepth = decreaseDepth;
+    shader.uniforms.uDecreaseSize = decreaseSize;
     shader.vertexShader = vertexData + '\n' + shader.vertexShader;
     shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLight = lightField; vRelief = position; vMaterialHeight = materialHeight; vChange = changeField;');
-    shader.fragmentShader = `varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; varying vec2 vChange; uniform float uTrace; uniform float uBaselineScale; uniform float uInspect;\n${attachedTraceShader}\n` + shader.fragmentShader;
+    shader.fragmentShader = `varying vec3 vLight; varying vec3 vRelief; varying float vMaterialHeight; varying vec2 vChange; uniform float uTrace; uniform float uBaselineScale; uniform sampler2D uDecreaseTexture; uniform sampler2D uDecreaseDepth; uniform vec2 uDecreaseSize;\n${attachedTraceShader}\n` + shader.fragmentShader;
     shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
       // Recover the represented radiance difference from signed display height.
@@ -90,18 +92,52 @@ function surfaceMaterial(ghost=false) {
       // They do not trace display height and are not yearly layers.
       float contourDistance = min(abs(amount-2.),min(abs(amount-5.),abs(amount-10.)));
       float contourWidth = clamp(fwidth(amount)*.65,.02,.25);
-      ${ghost?'if(uInspect<.5 || vRelief.z<=0.0)discard;':'if(uInspect>.5 && vRelief.z>0.0)discard;'}
+      // Only a positive fragment IN FRONT OF real negative relief is opened.
+      // Nearest-filtered coverage preserves holes; no neighboring region is filled.
+      vec2 screenUV=gl_FragCoord.xy/uDecreaseSize;
+      float negativeCoverage=texture2D(uDecreaseTexture,screenUV).a;
+      float negativeDepth=texture2D(uDecreaseDepth,screenUV).r;
+      bool obscuresDecrease=vRelief.z>0.0 && negativeCoverage>.5 && gl_FragCoord.z+.000001<negativeDepth;
+      ${ghost?'if(!obscuresDecrease)discard;':'if(obscuresDecrease)discard;'}
       float changeContour = amount > .5 ? 1. - smoothstep(contourWidth,contourWidth*2.0,contourDistance) : 0.;
       vec3 contourInk = deltaRadiance > 0. ? vec3(1.,.82,.42) : vec3(.45,.77,1.);
       vec3 encodedColor = dataInk * reliefShade + vec3(sheen) + contourInk*changeContour*.16;
       // Compress the whole RGB vector together to preserve hue in highlights.
       float peakChannel = max(encodedColor.r,max(encodedColor.g,encodedColor.b));
       gl_FragColor.rgb = encodedColor / max(1.,peakChannel);
-      ${ghost?'gl_FragColor.a=.13;':''}
+      ${ghost?`// A one-pixel inward transition retains the gold edge without widening the mask.
+      vec2 texel=1.0/uDecreaseSize;
+      float neighbors=texture2D(uDecreaseTexture,screenUV+vec2(texel.x,0.)).a
+        +texture2D(uDecreaseTexture,screenUV-vec2(texel.x,0.)).a
+        +texture2D(uDecreaseTexture,screenUV+vec2(0.,texel.y)).a
+        +texture2D(uDecreaseTexture,screenUV-vec2(0.,texel.y)).a;
+      gl_FragColor.a=mix(.64,.20,neighbors*.25);`:''}
     `);
   };
-  material.customProgramCacheKey = () => ghost?'night-print-baseline-inspection-1':'night-print-fixed-baseline-study-3';
+  material.customProgramCacheKey = () => ghost?'night-print-local-cutaway-1':'night-print-fixed-baseline-study-4';
   return material;
+}
+
+function createDecreaseMask(geometry){
+  const material=new THREE.ShaderMaterial({depthWrite:true,depthTest:true,side:THREE.DoubleSide,toneMapped:false,
+    vertexShader:`varying float vSignedHeight;
+      void main(){vSignedHeight=position.z;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+    fragmentShader:`varying float vSignedHeight;
+      void main(){if(vSignedHeight>=0.0)discard;gl_FragColor=vec4(1.0);}`});
+  const mask=new THREE.Mesh(geometry,material);mask.frustumCulled=false;mask.matrixAutoUpdate=false;
+  return mask;
+}
+function renderDecreaseMask(){
+  if(!decreaseMaskMesh||!group)return;
+  group.updateMatrixWorld();decreaseMaskMesh.matrix.copy(group.matrixWorld);
+  const previousTarget=renderer.getRenderTarget(),previousAlpha=renderer.getClearAlpha();
+  renderer.getClearColor(maskClearColor);
+  try{renderer.setRenderTarget(decreaseTarget);renderer.setClearColor(0,0);renderer.clear();renderer.render(decreaseScene,camera);}
+  finally{renderer.setRenderTarget(previousTarget);renderer.setClearColor(maskClearColor,previousAlpha);}
+}
+function resizeDecreaseMask(){
+  renderer.getDrawingBufferSize(decreaseSize.value);
+  decreaseTarget.setSize(decreaseSize.value.x,decreaseSize.value.y);
 }
 
 function createDatumSurface(geometry){
@@ -136,6 +172,11 @@ function createDatumSurface(geometry){
 const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
 renderer.setPixelRatio(Math.min(devicePixelRatio,1.65));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.AgXToneMapping;renderer.toneMappingExposure=1.24;
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;host.append(renderer.domElement);
+const decreaseTarget=new THREE.WebGLRenderTarget(1,1,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:true,stencilBuffer:false});
+decreaseTarget.depthTexture=new THREE.DepthTexture(1,1,THREE.UnsignedIntType);
+decreaseTarget.depthTexture.minFilter=THREE.NearestFilter;decreaseTarget.depthTexture.magFilter=THREE.NearestFilter;
+decreaseTexture.value=decreaseTarget.texture;decreaseDepth.value=decreaseTarget.depthTexture;
+const decreaseScene=new THREE.Scene(),maskClearColor=new THREE.Color();let decreaseMaskMesh=null;
 const scene=new THREE.Scene();scene.background=new THREE.Color('#080b10');
 const camera=new THREE.PerspectiveCamera(36,1,.1,180);camera.up.set(0,0,1);
 const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.enablePan=false;controls.minPolarAngle=.18;controls.maxPolarAngle=Math.PI*.47;
@@ -183,7 +224,7 @@ function projectLabels(){
 function fit(){if(!model)return;const bounds=new THREE.Box3();for(const snapshot of model.snapshots)for(let i=0;i<snapshot.z.length;i++)if(snapshot.observed[i])bounds.expandByPoint(new THREE.Vector3(snapshot.positions[i*3],snapshot.positions[i*3+1],snapshot.z[i]));
  const center=bounds.getCenter(new THREE.Vector3());group.position.set(-center.x,-center.y,0);const radius=bounds.getBoundingSphere(new THREE.Sphere()).radius;
  const vfov=THREE.MathUtils.degToRad(camera.fov),hfov=2*Math.atan(Math.tan(vfov/2)*camera.aspect),distance=radius/Math.sin(Math.min(vfov,hfov)/2)*.93;
- controls.target.set(0,0,0);camera.position.copy(controls.target).addScaledVector(new THREE.Vector3(0,-.85,2.2).normalize(),distance);controls.minDistance=distance*.45;controls.maxDistance=distance*1.7;controls.update();}
+ controls.target.set(0,0,0);camera.position.copy(controls.target).addScaledVector(new THREE.Vector3(0,-1.25,2).normalize(),distance);controls.minDistance=distance*.45;controls.maxDistance=distance*1.7;controls.update();}
 async function load(id){const request=++generation;playing=false;$('study-status').textContent='실제 관측으로 변화 표면을 만들고 있습니다.';
  try{const selected=manifest.regions.find(r=>r.id===id),frames=[...selected.webgl.frames.absolute].sort((a,b)=>a.year-b.year),first=frames[0],last=frames.at(-1);
   const [fixed,from,to,geography]=await Promise.all([packet(selected.webgl.static_url),packet(first.url),packet(last.url),fetch(selected.interaction_url).then(r=>{if(!r.ok)throw Error('Geography unavailable');return r.json();})]);if(request!==generation)return;
@@ -194,6 +235,8 @@ async function load(id){const request=++generation;playing=false;$('study-status
   body=new THREE.Mesh(geometry,surfaceMaterial());body.frustumCulled=false;group.add(body);
   const ghost=new THREE.Mesh(geometry,surfaceMaterial(true));ghost.frustumCulled=false;ghost.renderOrder=2;group.add(ghost);
   group.add(createDatumSurface(geometry));
+  if(decreaseMaskMesh){decreaseScene.remove(decreaseMaskMesh);decreaseMaskMesh.material.dispose();}
+  decreaseMaskMesh=createDecreaseMask(geometry);decreaseScene.add(decreaseMaskMesh);
   // The thin footprint is a datum, never a second opaque observation surface.
   const flat=[];let offset=0;for(const length of base.outline_lengths){for(let i=1;i<length;i++)flat.push(base.outline_points[(offset+i-1)*2],base.outline_points[(offset+i-1)*2+1],0,base.outline_points[(offset+i)*2],base.outline_points[(offset+i)*2+1],0);offset+=length;}line(flat,0xd4e3ec,1.4,.64);
   const {minX,maxX,minY,maxY}=guide.bounds,margin=.65;
@@ -215,11 +258,10 @@ async function load(id){const request=++generation;playing=false;$('study-status
   document.querySelectorAll('[data-region]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.region===id)));$('study-status').textContent='';fit();setProgress(reduced.matches?1:0);playing=!reduced.matches;lastTime=null;$('study-replay').textContent=playing?'멈춰 보기':'변화 다시 보기';
  }catch(error){console.error('Change study unavailable',error);$('study-status').textContent='같은 관측 범위를 비교할 수 없어 이 시안을 표시하지 못했습니다.';}
 }
-new ResizeObserver(()=>{const {width,height}=host.getBoundingClientRect();renderer.setSize(width,height,false);camera.aspect=width/height;if(width<700)camera.setViewOffset(width,height,0,-40,width,height);else camera.clearViewOffset();camera.updateProjectionMatrix();fit();}).observe(host);
+new ResizeObserver(()=>{const {width,height}=host.getBoundingClientRect();renderer.setSize(width,height,false);resizeDecreaseMask();camera.aspect=width/height;if(width<700)camera.setViewOffset(width,height,0,-40,width,height);else camera.clearViewOffset();camera.updateProjectionMatrix();fit();}).observe(host);
 $('study-replay').addEventListener('click',()=>{if(!model)return;if(playing){playing=false;$('study-replay').textContent='계속 보기';}else{if(progress>=1)setProgress(0);playing=true;lastTime=null;$('study-replay').textContent='멈춰 보기';}});
 $('study-baseline').addEventListener('click',()=>{if(!model)return;playing=false;setProgress(0);$('study-replay').textContent='변화 보기';});
 $('study-progress').addEventListener('input',()=>{if(!model)return;playing=false;setProgress(Number($('study-progress').value)/1000);$('study-replay').textContent=progress>=1?'변화 다시 보기':'계속 보기';});
 $('study-reset').addEventListener('click',fit);document.querySelectorAll('[data-region]').forEach(button=>button.addEventListener('click',()=>load(button.dataset.region)));
-$('study-inspect').addEventListener('click',()=>{inspectionUniform.value=inspectionUniform.value>.5?0:1;$('study-inspect').setAttribute('aria-pressed',String(inspectionUniform.value>.5));$('study-inspect').textContent=inspectionUniform.value>.5?'전체 재질로 돌아가기':'감소 들여다보기';});
-renderer.setAnimationLoop(time=>{const dt=lastTime===null?0:Math.min(100,time-lastTime);lastTime=time;if(playing&&model){setProgress(progress+dt/6500);if(progress>=1){playing=false;$('study-replay').textContent='변화 다시 보기';}}controls.update();projectLabels();renderer.render(scene,camera);});
+renderer.setAnimationLoop(time=>{const dt=lastTime===null?0:Math.min(100,time-lastTime);lastTime=time;if(playing&&model){setProgress(progress+dt/6500);if(progress>=1){playing=false;$('study-replay').textContent='변화 다시 보기';}}controls.update();projectLabels();renderDecreaseMask();renderer.render(scene,camera);});
 try{const response=await fetch('./data/manifest.json');if(!response.ok)throw Error('Manifest unavailable');manifest=await response.json();await load('seoul');}catch(error){console.error(error);$('study-status').textContent='관측 자료를 불러오지 못했습니다.';}

@@ -8,4 +8,4 @@
 /* Datum cues mark location; the actual blue relief retains depth. */
 .datum-key{display:flex;align-items:center;justify-content:flex-end;gap:8px;color:#99deff}.datum-key i{width:24px;height:12px;border:1px solid #98dfff80;background:repeating-linear-gradient(135deg,transparent 0 5px,#78d7ffaa 5px 6px,transparent 6px 10px)}aside{word-break:keep-all}.loss{color:#8bdfff}
 
-#study-inspect{border:1px solid #76b4d39c;border-radius:4px;margin:9px 0 4px;padding:9px 13px;color:#abe2ff;background:#14233188;font-size:12px}#study-inspect[aria-pressed=true]{color:#e4f7ff;background:#164965d9;border-color:#9bdfff}@media(max-width:700px){#study-inspect{font-size:9px;padding:6px 8px;margin:4px 0}.datum-key{font-size:8px;gap:4px}}
+.study-cutaway{font-size:10px;color:#94a8b8;margin:17px 0 11px}@media(max-width:700px){.study-cutaway{font-size:8px;margin:10px 0}.datum-key{font-size:8px;gap:4px}}
