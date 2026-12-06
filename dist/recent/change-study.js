@@ -88,8 +88,8 @@ function surfaceMaterial(ghost=false) {
       float reliefLuma = dot(gl_FragColor.rgb,vec3(.2126,.7152,.0722));
       // Retain the metal's directional shading, but keep recessed blue legible
       // under the datum instead of letting its darkest facets disappear.
-      float reliefShade = deltaRadiance < 0.0 ? .86 + .48 * smoothstep(.03,.90,reliefLuma) : .68 + .62 * smoothstep(.03,.90,reliefLuma);
-      vec3 dataInk = mix(vec3(48.,48.,51.)/255., deltaRadiance > 0.0 ? vec3(1.,.647,.118) : vec3(.16,.72,1.), strength);
+      float reliefShade = deltaRadiance < 0.0 ? .86 + .48 * smoothstep(.03,.90,reliefLuma) + .45 * sqrt(strength) : .68 + .62 * smoothstep(.03,.90,reliefLuma);
+      vec3 dataInk = mix(vec3(48.,48.,51.)/255., deltaRadiance > 0.0 ? vec3(1.,.647,.118) : vec3(.12,.92,1.), strength);
       float sheen = pow(clamp(reliefLuma,0.,1.),5.)*.055;
       // Sparse contours are actual |radiance difference| = 2, 5, 10.
       // They do not trace display height and are not yearly layers.
@@ -127,10 +127,16 @@ function surfaceMaterial(ghost=false) {
       float edgeFeather=smoothstep(.5,1.,support);
       float negativeLevel=texelFetch(uDecreaseTexture,ivec2(gl_FragCoord.xy),0).r;
       float reveal=edgeFeather*smoothstep(0.,1.,negativeLevel)*smoothstep(0.,.24,separation);
+      // A restrained neutral reflection transmits the real blue behind gold
+      // without cutting a deeper opening or repainting the foreground blue.
+      // Only the already-revealed overlap changes; its original sheen remains.
+      float veilLuma=dot(gl_FragColor.rgb,vec3(.2126,.7152,.0722));
+      vec3 neutralVeil=vec3(veilLuma*.42)+vec3(1.,.82,.55)*sheen;
+      gl_FragColor.rgb=mix(gl_FragColor.rgb,neutralVeil,reveal*.85);
       gl_FragColor.a=1.0-.72*reveal;`:''}
     `);
   };
-  material.customProgramCacheKey = () => ghost?'night-print-continuous-veil-1':'night-print-fixed-baseline-study-5';
+  material.customProgramCacheKey = () => ghost?'night-print-blue-through-veil-2':'night-print-fixed-baseline-study-7';
   return material;
 }
 

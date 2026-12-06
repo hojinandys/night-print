@@ -324,6 +324,99 @@ test('the actual decrease mask keeps the signed surface depth and excludes all z
   assert.match(mask.material.fragmentShader, /gl_FragColor\s*=\s*vec4\(level,\s*0\.0,\s*0\.0,\s*1\.0\)/, 'Red holds current negative height while coverage remains exactly one');
 });
 
+test('only the revealed gold overlap gains a neutral reflection, with no blue foreground paint or alpha change', () => {
+  const context = vm.createContext({ baselineHeightScale: {}, decreaseTexture: {}, decreaseDepth: {}, decreaseSize: {}, featherPixels: {}, cameraRange: {},
+    traceUniform: {}, vertexData: '', attachedTraceShader: '', THREE: { MeshStandardMaterial: class { constructor(options) { Object.assign(this, options); } }, Color: class {}, DoubleSide: 2 },
+  });
+  vm.runInContext(actualFunction('surfaceMaterial'), context);
+  const shaders = [false, true].map(ghost => {
+    const material = context.surfaceMaterial(ghost);
+    assert.equal(material.metalness, .62); assert.equal(material.roughness, .40); assert.equal(material.envMapIntensity, .06);
+    const shader = { uniforms: {}, vertexShader: '#include <begin_vertex>', fragmentShader: '#include <color_fragment>\n#include <roughnessmap_fragment>\n#include <emissivemap_fragment>\n#include <colorspace_fragment>' };
+    material.onBeforeCompile(shader); return shader;
+  });
+  const [opaque, ghost] = shaders;
+  assert.doesNotMatch(opaque.fragmentShader, /veilLuma|neutralVeil/);
+  assert.match(opaque.fragmentShader, /gl_FragColor\.rgb = encodedColor \/ max\(1\.,peakChannel\)/);
+  assert.equal(opaque.vertexShader, ghost.vertexShader, 'The veil never changes vertex positions or their data mapping');
+  const lumaExpression = ghost.fragmentShader.match(/float veilLuma\s*=\s*([^;]+);/)?.[1];
+  const neutralExpression = ghost.fragmentShader.match(/vec3 neutralVeil\s*=\s*([^;]+);/)?.[1];
+  const colorExpression = ghost.fragmentShader.match(/gl_FragColor\.rgb\s*=\s*(mix\(gl_FragColor\.rgb,neutralVeil,[^;]+);/)?.[1];
+  assert.ok(lumaExpression && neutralExpression && colorExpression);
+  const terms = neutralExpression.match(/^vec3\(([^)]+)\)\s*\+\s*vec3\(([^)]+)\)\s*\*\s*sheen$/); assert.ok(terms);
+  const vec3 = (...values) => values.length === 1 ? Array(3).fill(values[0]) : values;
+  const dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
+  const luma = new Function('gl_FragColor', 'dot', 'vec3', `return ${lumaExpression};`);
+  const neutral = new Function('veilLuma', `return ${terms[1]};`), warm = new Function(`return [${terms[2]}];`)();
+  const color = new Function('gl_FragColor', 'neutralVeil', 'reveal', 'mix', `return ${colorExpression};`);
+  const mix = (a, b, t) => a.map((value, i) => value + (b[i] - value) * t);
+  assert.ok(warm[0] >= warm[1] && warm[1] >= warm[2]);
+  for (const rgb of [[1, .647, .118], [.7, .46, .12], [.4, .4, .4], [0, 0, 0]]) for (const sheen of [0, .02, .055]) {
+    const gl_FragColor = { rgb }, veilLuma = luma(gl_FragColor, dot, vec3);
+    const target = warm.map(value => neutral(veilLuma) + value * sheen);
+    assert.ok(target[0] >= target[1] && target[1] >= target[2], 'The new reflection remains achromatic or warm');
+    assert.deepEqual(color(gl_FragColor, target, 0, mix), rgb, 'Outside the revealed overlap the original gold is unchanged');
+    for (const reveal of [.1, .5, 1]) {
+      const rendered = color(gl_FragColor, target, reveal, mix);
+      assert.ok(rendered.every(value => Number.isFinite(value) && value >= 0 && value <= 1));
+      assert.ok(rendered[0] >= rendered[1] && rendered[1] >= rendered[2], 'Foreground cannot take on the negative surface blue');
+    }
+  }
+  assert.ok(ghost.fragmentShader.indexOf('if(!obscuresDecrease)discard;') < ghost.fragmentShader.indexOf('float veilLuma'));
+  assert.match(ghost.fragmentShader, /gl_FragColor\.a\s*=\s*1\.0-\.72\*reveal/);
+});
+
+test('the extra cyan fill applies only to a measured decrease outside the neutral band', () => {
+  const context = vm.createContext({ baselineHeightScale: {}, decreaseTexture: {}, decreaseDepth: {}, decreaseSize: {}, featherPixels: {}, cameraRange: {},
+    traceUniform: {}, vertexData: '', attachedTraceShader: '', THREE: { MeshStandardMaterial: class {}, Color: class {}, DoubleSide: 2 },
+  });
+  vm.runInContext(actualFunction('surfaceMaterial'), context);
+  const shader = { uniforms: {}, vertexShader: '#include <begin_vertex>', fragmentShader: '#include <color_fragment>\n#include <colorspace_fragment>' };
+  context.surfaceMaterial().onBeforeCompile(shader);
+  const strengthExpression = shader.fragmentShader.match(/float strength\s*=\s*([^;]+);/)?.[1];
+  const shadeExpression = shader.fragmentShader.match(/float reliefShade\s*=\s*([^;]+);/)?.[1];
+  const inkExpression = shader.fragmentShader.match(/vec3 dataInk\s*=\s*([^;]+);/)?.[1];
+  assert.ok(strengthExpression && shadeExpression && inkExpression);
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const smoothstep = (a, b, value) => { const t = clamp((value - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const strength = new Function('amount', 'clamp', 'log', 'sqrt', `return ${strengthExpression};`);
+  const shade = new Function('deltaRadiance', 'strength', 'reliefLuma', 'smoothstep', 'sqrt', `return ${shadeExpression};`);
+  const vec3 = (...values) => values, divide = (values, amount) => values.map(value => value / amount);
+  const mix = (a, b, t) => a.map((value, i) => value + (b[i] - value) * t);
+  const ink = new Function('deltaRadiance', 'strength', 'mix', 'vec3', 'divide', `return ${inkExpression.replace(/vec3\(([^)]+)\)\s*\/\s*([\d.]+)/g, 'divide(vec3($1),$2)')};`);
+  const neutral = [48, 48, 51].map(value => value / 255), gold = [1, .647, .118], previousBlue = [.16, .72, 1];
+  for (const delta of [-100, -10, -2, -.51, -.500001, -.5000000001, -.5, -.1, 0, .1, .5, 2, 10, 100]) {
+    const amount = strength(Math.abs(delta), clamp, Math.log, Math.sqrt), renderedInk = ink(delta, amount, mix, vec3, divide);
+    assert.ok(Number.isFinite(amount) && amount >= 0 && amount <= 1);
+    assert.ok(renderedInk.every(value => Number.isFinite(value) && value >= 0 && value <= 1));
+    if (Math.abs(delta) <= .5) {
+      assert.equal(amount, 0); assert.deepEqual(renderedInk, neutral, 'Both signs retain the existing neutral color');
+    } else if (delta > 0) {
+      assert.deepEqual(renderedInk, mix(neutral, gold, amount), 'Positive color uses the unchanged gold mapping');
+    } else {
+      const previousInk = mix(neutral, previousBlue, amount);
+      near(renderedInk[1] - previousInk[1], .20 * amount, 1e-12);
+      near(renderedInk[0] - previousInk[0], -.04 * amount, 1e-12);
+      assert.equal(renderedInk[2], previousInk[2]);
+    }
+    for (const light of [0, .03, .2, .9, 1]) {
+      const previousShade = delta < 0 ? .86 + .48 * smoothstep(.03, .90, light) : .68 + .62 * smoothstep(.03, .90, light);
+      const renderedShade = shade(delta, amount, light, smoothstep, Math.sqrt);
+      assert.ok(Number.isFinite(renderedShade) && renderedShade >= 0 && renderedShade <= 1.79 + 1e-12);
+      if (delta >= 0 || amount === 0) assert.equal(renderedShade, previousShade, 'Positive and color-neutral lighting is unchanged');
+      else near(renderedShade - previousShade, .45 * Math.sqrt(amount), 1e-12);
+    }
+  }
+  const neutralShade = shade(-2, 0, .2, smoothstep, Math.sqrt);
+  let previousFill = 0;
+  for (const amount of [0, 1e-16, 1e-12, 1e-8, .0001, .01, .25, .5, 1]) {
+    const fill = shade(-2, amount, .2, smoothstep, Math.sqrt) - neutralShade;
+    assert.ok(Number.isFinite(fill) && fill >= previousFill && fill <= .45 + 1e-12);
+    if (amount <= 1e-12) assert.ok(fill < 1e-6, 'The square-root fill still meets the neutral surface continuously');
+    previousFill = fill;
+  }
+});
+
 test('actual feather uses filtered neighbor probes separately from exact center texels and narrows long thin valleys', () => {
   const context = vm.createContext({ baselineHeightScale: { value: 1 }, decreaseTexture: {}, decreaseDepth: {}, decreaseSize: {}, featherPixels: {}, cameraRange: {},
     traceUniform: {}, vertexData: '', attachedTraceShader: '', THREE: { MeshStandardMaterial: class {}, Color: class {}, DoubleSide: 2 },
