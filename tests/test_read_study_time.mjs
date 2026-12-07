@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createObservationTransition} from '../dist/read-study-time.mjs';
+import {createObservationTransition,playbackTiming,STORY_REVEAL_DELAY_MS} from '../dist/read-study-time.mjs';
 
 function observation(year, baseline = 2015, delta = year - baseline) {
   const cell = Object.freeze({id: 'real-cell', from: 30, to: 30 + delta, delta});
@@ -26,7 +26,7 @@ test('measured descriptions stay on the previous observation until the drawing a
   assert.equal(time.frame(7001).arrived,false,'One arrival cannot refresh or announce text twice');
 });
 
-test('stopping or changing pace settles to the exact target before starting another interval', () => {
+test('stopping settles to the exact target before starting another interval', () => {
   const first=observation(2017), next=observation(2018), third=observation(2019);
   const time=createObservationTransition(first);
   time.start(next,{now:100,duration:6000}); time.frame(1700);
@@ -36,6 +36,67 @@ test('stopping or changing pace settles to the exact target before starting anot
   const restarted=time.start(third,{now:1800,duration:2400});
   assert.equal(restarted.from,next); assert.equal(restarted.settled,next);
   assert.equal(time.frame(4200).settled,third);
+});
+
+test('every offered pace reserves a settled reading interval after movement', () => {
+  let previousTransition=0,previousDwell=0;
+  for(const intervalMs of [5000,9000,14000]) {
+    const timing=playbackTiming(intervalMs);
+    assert.equal(timing.intervalMs,intervalMs);
+    assert.equal(timing.transitionMs+timing.dwellMs,intervalMs);
+    assert.ok(timing.transitionMs>previousTransition);
+    assert.ok(timing.dwellMs>previousDwell);
+    assert.ok(timing.dwellMs-STORY_REVEAL_DELAY_MS>=1300,
+      'Even the fastest pace leaves time to read after the map-first pause');
+    assert.equal(timing.storyDelayMs,900);
+    previousTransition=timing.transitionMs;previousDwell=timing.dwellMs;
+  }
+  assert.equal(playbackTiming().intervalMs,9000);
+  for(const interval of [NaN,Infinity,-1,0,1999]) assert.throws(()=>playbackTiming(interval),RangeError);
+});
+
+test('changing speed mid-movement preserves shape progress and the settled observation', () => {
+  const first=observation(2017),next=observation(2018),time=createObservationTransition(first);
+  time.start(next,{now:100,duration:playbackTiming(9000).transitionMs});
+  const before=time.frame(2620);
+  assert.equal(before.progress,.5);
+  const slower=time.retime({now:2620,duration:playbackTiming(14000).transitionMs});
+  assert.equal(slower.progress,before.progress);
+  assert.equal(slower.settled,first);assert.equal(slower.from,first);assert.equal(slower.to,next);
+  assert.equal(slower.arrived,false);assert.equal(slower.remainingMs,3920);
+  assert.equal(time.frame(2620).progress,.5);
+  assert.equal(time.frame(4580).progress,.75);
+  const faster=time.retime({now:4580,duration:playbackTiming(5000).transitionMs});
+  assert.equal(faster.progress,.75);assert.equal(faster.remainingMs,700);
+  assert.equal(time.frame(5279).settled,first);
+  const arrival=time.frame(5280);
+  assert.equal(arrival.settled,next);assert.equal(arrival.arrived,true);assert.equal(arrival.remainingMs,0);
+  assert.equal(time.frame(5281).arrived,false);
+});
+
+test('retiming accounts for elapsed time and never revives stale or settled transitions', () => {
+  const first=observation(2017),next=observation(2018),third=observation(2019);
+  const time=createObservationTransition(first),started=time.start(next,{now:0,duration:1000});
+  const withoutFrame=time.retime({now:500,duration:2000});
+  assert.equal(withoutFrame.progress,.5);assert.equal(withoutFrame.remainingMs,1000);
+  const delayed=time.retime({now:2000,duration:3000});
+  assert.equal(delayed.settled,next);assert.equal(delayed.arrived,true);
+  assert.equal(time.retime({now:2500,duration:3000}).arrived,false);
+  time.reset(third);
+  assert.equal(time.retime({now:3000,duration:5000,revision:started.revision}).ignored,true);
+  assert.equal(time.snapshot().settled,third);assert.equal(time.snapshot().transitioning,false);
+});
+
+test('invalid retiming requests do not alter the in-flight observation', () => {
+  const first=observation(2017),next=observation(2018),time=createObservationTransition(first);
+  time.start(next,{now:0,duration:1000});time.frame(400);
+  const before=time.snapshot();
+  for(const duration of [NaN,Infinity,-1]) assert.throws(()=>time.retime({now:500,duration}),RangeError);
+  assert.throws(()=>time.retime({now:NaN,duration:1000}),RangeError);
+  assert.deepEqual(time.snapshot(),before);
+  const immediate=time.retime({now:400,duration:0});
+  assert.equal(immediate.settled,next);assert.equal(immediate.arrived,true);
+  assert.equal(time.retime({now:500,duration:0}).arrived,false);
 });
 
 test('rapid replacement begins from an actual endpoint and invalidates an older frame token', () => {

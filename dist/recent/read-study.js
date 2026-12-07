@@ -1,13 +1,14 @@
-import {validateCells,observation,glyphSize,signOfChange,GLYPH_ANCHORS,interpolateGlyph,districtCells,mapBounds,hitCell,largestPolygon} from './read-study-model.mjs?v=9fd9a250ef2f';
-import {summarizeArea,describeArea,verifiedContexts,cellHistory,caseScene,caseReading,guidedContrast} from './read-study-story.mjs?v=e144cf99edf9';
+import {validateCells,observation,glyphSize,signOfChange,GLYPH_ANCHORS,interpolateGlyph,districtCells,mapBounds,hitCell,largestPolygon} from './read-study-model.mjs?v=15bba76f865b';
+import {summarizeArea,describeArea,verifiedContexts,cellHistory,caseScene,caseReading,guidedContrast} from './read-study-story.mjs?v=14f122a7ad29';
 
-import {createObservationTransition} from './read-study-time.mjs?v=6f57b32bb6c8';
+import {createObservationTransition,playbackTiming} from './read-study-time.mjs?v=2b4048ccadbd';
 
 const $=id=>document.getElementById(id),stage=$('map-stage'),canvas=$('light-map'),ctx=canvas.getContext('2d');
 const NS='http://www.w3.org/2000/svg',names={seoul:'서울',busan:'부산',jeju:'제주'};
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 let manifest,region,data,geo,current,motion=null,selected=null,pinned=null,hover=null,generation=0;
 let width=0,height=0,view=null,raf=0,timer=null,playing=false,requested='seoul',caseBounds=null,islandFocus=false,activeCase=null,returnState=null,contrast=null;
+let storyTimer=null,storyRevision=0,revealedScene=null,highlightedDistrict=null,arrivedAt=0;
 const fmt=value=>Math.abs(value)<.005?'0.00':value.toLocaleString('ko-KR',{minimumFractionDigits:2,maximumFractionDigits:2});
 const signed=value=>(value>0?'+':value<0?'−':'')+fmt(Math.abs(value));
 const period=y=>manifest?.period?.labels?.[String(y)]||String(y);
@@ -18,9 +19,20 @@ async function json(url){const r=await fetch(url,{cache:'no-cache'});if(!r.ok)th
 const pace=()=>Number($('play-speed').value);
 const baseline=()=>activeCase?.baseline??data.years[0];
 const years=()=>activeCase?.years??data.years;
+function clearStoryReveal(){clearTimeout(storyTimer);storyTimer=null;storyRevision++;revealedScene=null;}
+function queueStoryReveal(){
+  if(!activeCase||current.year!==activeCase.year||motion.snapshot().transitioning||revealedScene===activeCase||storyTimer!==null)return;
+  const scene=activeCase,revision=storyRevision,edition=generation;
+  storyTimer=setTimeout(()=>{
+    storyTimer=null;
+    if(revision!==storyRevision||edition!==generation||activeCase!==scene||current.year!==scene.year||motion.snapshot().transitioning)return;
+    revealedScene=scene;showDetail();
+  },playbackTiming(pace()).storyDelayMs);
+}
 function syncFrame(state){
   if(!state)return;
-  if(current!==state.settled){current=state.settled;updateTitle();showDetail();updateYearButtons();}
+  if(state.arrived)arrivedAt=performance.now();
+  if(current!==state.settled){current=state.settled;clearStoryReveal();updateTitle();showDetail();updateYearButtons();}
   const moving=state.transitioning;
   $('map-phase').hidden=!moving;
   $('detail-status').hidden=!moving;
@@ -29,7 +41,7 @@ function syncFrame(state){
     $('map-phase').textContent=period(state.from.year)+' → '+period(state.to.year)+' · 관측 사이 전환';
     $('detail-status').textContent=period(state.to.year)+' 관측으로 이동 중 · 아래 설명은 '+period(current.year)+'에 머뭅니다.';
     $('time-caption').textContent=period(state.from.year)+' → '+period(state.to.year)+' · 형태 전환 중';
-  }else $('time-caption').textContent=period(current.year)+' 관측 · 설명과 같은 시점';
+  }else {$('time-caption').textContent=period(current.year)+' 관측 · 잠시 머물러 봅니다';queueStoryReveal();}
   canvas.dataset.year=String(current.year);canvas.dataset.targetYear=String(state.to.year);
   canvas.dataset.transitioning=String(moving);
   $('place-reading').dataset.year=String(current.year);$('place-reading').dataset.baseline=String(current.baseline);
@@ -74,12 +86,22 @@ function drawGeography(){
     }
   }
   svg.append(svgNode('path',{d:path(geo.polygons),'class':'city-outline'}));
-  for(const d of geo.districts)svg.append(svgNode('path',{d:path(d.polygons),'class':'district-line'+(String(d.id)===selected?' selected':'')}));
+  const boundaries=svgNode('g',{id:'district-boundaries'}),boundaryLines=[];
+  for(const d of geo.districts){
+    const attrs={d:path(d.polygons),'data-district':String(d.id)},selectedClass=String(d.id)===selected?' selected':'';
+    boundaries.append(svgNode('path',{...attrs,'class':'district-halo'+selectedClass}));
+    boundaryLines.push(svgNode('path',{...attrs,'class':'district-line'+selectedClass}));
+  }
+  // Every halo stays beneath every line, including along shared boundaries.
+  boundaries.append(...boundaryLines);svg.append(boundaries);
   if(caseBounds){const [x0,y0,x1,y1]=caseBounds;svg.append(svgNode('path',{d:projectPath([[x0,y0],[x1,y0],[x1,y1],[x0,y1]])+' Z','class':'case-boundary'}));}
   const labels=$('map-labels');labels.replaceChildren();const boxes=[];
-  for(const d of geo.districts){
-    if(activeCase||selected&&String(d.id)!==selected)continue;
-    const [ax,ay]=point(...d.anchor),w=Math.max(48,d.name.length*11+14),h=24;
+  const nearby=selected?geo.districts.filter(d=>String(d.id)!==selected).map(d=>({d,p:point(...d.anchor)})).filter(({p:[x,y]})=>x>35&&x<width-35&&y>30&&y<height-30).sort((a,b)=>Math.hypot(a.p[0]-width/2,a.p[1]-height/2)-Math.hypot(b.p[0]-width/2,b.p[1]-height/2)).slice(0,3).map(v=>String(v.d.id)):[];
+  const districts=[...geo.districts].sort((a,b)=>Number(String(b.id)===selected)-Number(String(a.id)===selected));
+  for(const d of districts){
+    const isNeighbor=!!selected&&String(d.id)!==selected;
+    if(activeCase||isNeighbor&&!nearby.includes(String(d.id)))continue;
+    const [ax,ay]=point(...d.anchor),w=Math.max(50,d.name.length*(width<600?11:12)+16),h=27;
     if(ax<0||ax>width||ay<0||ay>height)continue;
     let chosen=null;
     for(const [dx,dy] of [[0,0],[0,-25],[0,25],[-45,0],[45,0],[0,-50],[0,50]]){
@@ -89,11 +111,29 @@ function drawGeography(){
     }
     if(!chosen)continue;boxes.push(chosen.b);
     if(Math.hypot(chosen.x-ax,chosen.y-ay)>8)svg.append(svgNode('path',{d:`M${ax} ${ay}L${chosen.x} ${chosen.y}`,stroke:'#a8bdce','stroke-opacity':.6,fill:'none'}));
-    const button=document.createElement('button');button.className='map-label';button.textContent=d.name;button.style.left=chosen.x+'px';button.style.top=chosen.y+'px';button.setAttribute('aria-pressed',String(String(d.id)===selected));
-    button.addEventListener('click',()=>selectDistrict(String(d.id)));labels.append(button);
+    const button=document.createElement('button');button.className='map-label'+(isNeighbor?' neighbor':'');button.textContent=d.name;button.style.left=chosen.x+'px';button.style.top=chosen.y+'px';button.setAttribute('aria-pressed',String(String(d.id)===selected));
+    button.addEventListener('click',()=>selectDistrict(String(d.id)));
+    button.addEventListener('pointerenter',()=>highlightDistrict(String(d.id)));button.addEventListener('pointerleave',()=>highlightDistrict(null));
+    button.addEventListener('focus',()=>highlightDistrict(String(d.id)));button.addEventListener('blur',()=>highlightDistrict(null));labels.append(button);
   }
+  highlightDistrict(highlightedDistrict);
   $('scale-line').style.width=(step()*view.scale)+'px';
   drawOverview();
+}
+function highlightDistrict(id){
+  highlightedDistrict=id;
+  const boundaries=$('district-boundaries');if(!boundaries)return;
+  boundaries.querySelectorAll('[data-district]').forEach(line=>line.classList.toggle('highlighted',line.dataset.district===id));
+  // Reorder only within geography: case outlines and label leaders stay above it.
+  const lines=[...boundaries.querySelectorAll('.district-line')];
+  for(const districtId of [selected,id]){
+    const line=lines.find(item=>item.dataset.district===districtId);if(line)boundaries.append(line);
+  }
+}
+function buildDistrictSelect(){
+  const select=$('district-select');select.replaceChildren();
+  const all=document.createElement('option');all.value='';all.textContent='지역 이름으로 찾기';select.append(all);
+  for(const d of geo.districts){const option=document.createElement('option');option.value=String(d.id);option.textContent=d.name;select.append(option);}
 }
 function drawOverview(){
   $('overview').hidden=!selected&&!islandFocus&&!activeCase;if(!selected&&!islandFocus&&!activeCase)return;
@@ -102,12 +142,12 @@ function drawOverview(){
   svg.replaceChildren();svg.setAttribute('viewBox','0 0 160 120');
   svg.append(svgNode('path',{d:path(geo.polygons,project),'class':'overview-city'}));
   const district=geo.districts.find(d=>String(d.id)===selected);
-  if(district)svg.append(svgNode('path',{d:path(district.polygons,project),'class':'overview-selected'}));
+  if(district){svg.append(svgNode('path',{d:path(district.polygons,project),'class':'overview-selected'}));const [x,y]=project(...district.anchor);svg.append(svgNode('circle',{cx:x,cy:y,r:5,'class':'overview-locator'}));}
   else if(islandFocus){const p=largestPolygon(geo.polygons);if(p)svg.append(svgNode('path',{d:path([p],project),'class':'overview-selected'}));}
   if(activeCase){const [x0,y0,x1,y1]=activeCase.bounds;svg.append(svgNode('path',{d:projectPath([[x0,y0],[x1,y0],[x1,y1],[x0,y1]],project)+' Z','class':'overview-selected'}));}
   $('overview-label').textContent=names[region.id]+' 안의 '+(activeCase?'이 장소':district?.name||(islandFocus?'본섬':'위치'));
 }
-function selectDistrict(id){if(activeCase)leaveCase();contrast=null;islandFocus=false;selected=id;pinned=null;hover=null;caseBounds=null;fit();updateTitle();showDetail();}
+function selectDistrict(id){if(activeCase)leaveCase();highlightedDistrict=null;contrast=null;islandFocus=false;selected=id;pinned=null;hover=null;caseBounds=null;fit();updateTitle();showDetail();}
 function updateTitle(){
   document.querySelector('.reading').classList.toggle('case-mode',!!activeCase);
   const district=geo.districts.find(d=>String(d.id)===selected);
@@ -117,6 +157,7 @@ function updateTitle(){
   $('reset-map').textContent=activeCase?'이전 감상으로 돌아가기':'전체로 돌아가기';
   $('case-banner').hidden=!activeCase;if(activeCase)$('case-banner').textContent='장소 이야기 · '+activeCase.fromYear+'–'+activeCase.toYear+' · '+activeCase.geometryNote;
   $('baseline-caption').textContent=period(current.baseline)+(activeCase?' · 이 장소의 기준':' 기준은 고정됩니다');
+  $('map-key-baseline').textContent=period(current.baseline)+' 기준';$('district-select').value=selected||'';
   $('island-focus').hidden=region.id!=='jeju'||!!selected||islandFocus||!!activeCase;
   $('gain-caption').textContent=period(current.baseline)+'보다 빛이 늘었습니다.';
   $('loss-caption').textContent=period(current.baseline)+'보다 빛이 줄었습니다.';
@@ -162,10 +203,10 @@ function render(now){
 function schedule(){if(!raf)raf=requestAnimationFrame(render);}
 function showYear(year,animate=true){
   if(stage.classList.contains('loading')||!years().includes(year))return;
-  settle();contrast=null;hover=null;
+  settle();clearStoryReveal();contrast=null;hover=null;
   const target=observation(data,year,baseline());
-  const state=motion.start(target,{now:performance.now(),duration:playing?pace()*.60:1400,animate:animate&&!reduced.matches&&current.year!==year});
-  syncFrame(state);drawGeography();schedule();
+  const state=motion.start(target,{now:performance.now(),duration:playing?playbackTiming(pace()).transitionMs:1600,animate:animate&&!reduced.matches&&current.year!==year});
+  syncFrame(state);if(activeCase)showDetail();else showContext();drawGeography();schedule();
 }
 function showHistory(cell){
   const target=$('cell-history'),history=cellHistory(data,cell.id,current.baseline).filter(h=>!activeCase||activeCase.years.includes(h.year));target.replaceChildren();target.hidden=history.length<2;if(target.hidden)return;
@@ -186,22 +227,29 @@ function showHistory(cell){
 function showContext(){
   const target=$('place-context');target.replaceChildren();
   if(activeCase){
-    const scene=activeCase,reading=caseReading(scene,current.year),arrived=current.year===scene.year;
-    const card=document.createElement('div');card.className='context-story in-map-story';
-    const steps=document.createElement('p');steps.className='case-steps';steps.textContent=current.year===scene.baseline?'① 장소의 시작 관측':arrived?'③ 관측 옆에 기록을 놓으면':'② 같은 자리에서 변화를 따라갑니다';card.append(steps);
-    {
-      const summary=document.createElement('p');summary.textContent=pinned===null?scene.scopeNote:'선택한 수치는 500m 한 칸의 값입니다. 아래 기록은 사각형 안 주변 관측 범위 전체의 이야기입니다.';summary.className='context-note';card.append(summary);
-      const scope=document.createElement('p');scope.className='context-note';scope.textContent=`계산 면적 ${scene.scope.areaKm2.toFixed(2)}km² · 사각 범위의 ${scene.scope.coveragePct.toFixed(1)}% · ${scene.scope.cellCount}개 집계칸`;card.append(scope);
-    }
+    const scene=activeCase,arrived=current.year===scene.year&&!motion.snapshot().transitioning,revealed=arrived&&revealedScene===scene;
+    const card=document.createElement('div');card.className='context-story in-map-story';card.dataset.phase=revealed?'record':arrived?'arrived':'observing';
+    const steps=document.createElement('p');steps.className='case-steps';steps.textContent=current.year===scene.baseline?'① 같은 자리의 출발점':revealed?'③ 그 시기의 기록을 읽으면':arrived?'② 변화가 남은 자리에 잠시 머뭅니다':'② 같은 자리의 변화를 따라갑니다';card.append(steps);
+    if(pinned!==null){const note=document.createElement('p');note.className='context-note';note.textContent='선택 수치는 500m 한 칸, 아래 기록은 사각형 안 주변 범위의 이야기입니다.';card.append(note);}
     if(arrived){
-      const fact=document.createElement('p');fact.textContent=scene.fact;card.append(fact);
-      const interpretation=document.createElement('p');interpretation.textContent=scene.interpretation;card.append(interpretation);
-      const question=document.createElement('p');question.className='case-question';question.textContent=scene.question;card.append(question);
-      const details=document.createElement('details');const summary=document.createElement('summary');summary.textContent='기록의 출처와 해석의 범위';details.append(summary);
+      // Reserve the record's real layout during the quiet arrival. Hidden text
+      // is excluded from accessibility until the checked reveal callback.
+      const slot=document.createElement('div');slot.className='story-slot';
+      const record=document.createElement('div');record.className='story-record'+(revealed?' is-visible':'');record.setAttribute('aria-hidden',String(!revealed));
+      const fact=document.createElement('p');fact.textContent=scene.fact;record.append(fact);
+      const interpretation=document.createElement('p');interpretation.textContent=scene.interpretation;record.append(interpretation);
+      const question=document.createElement('p');question.className='case-question';question.textContent=scene.question;record.append(question);
+      slot.append(record);
+      if(!revealed){const waiting=document.createElement('p');waiting.className='story-waiting';waiting.textContent='빛이 달라진 자리를 먼저 보세요. 잠시 뒤 그 시기의 기록을 함께 놓습니다.';slot.append(waiting);}
+      card.append(slot);
+    }else{const note=document.createElement('p');note.textContent=current.year===scene.baseline?'같은 관측을 뺀 출발점입니다. 표식이 작다고 원래 어두웠다는 뜻은 아닙니다.':'빛이 달라지는 위치를 먼저 보세요. 마지막 관측에 머문 뒤 그 시기의 기록이 이어집니다.';card.append(note);}
+    const details=document.createElement('details');const summary=document.createElement('summary');summary.textContent='관측 범위'+(revealed?'와 기록의 출처':'');details.append(summary);
+    const scope=document.createElement('p');scope.className='context-note';scope.textContent=scene.scopeNote+` 계산 면적 ${scene.scope.areaKm2.toFixed(2)}km² · 사각 범위의 ${scene.scope.coveragePct.toFixed(1)}% · ${scene.scope.cellCount}개 집계칸`;details.append(scope);
+    if(revealed){
       const limits=document.createElement('p');limits.className='context-note';limits.textContent=scene.limits;details.append(limits);
       for(const source of scene.sources){const a=document.createElement('a');a.href=source.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=source.title+' ↗';details.append(a);}
-      card.append(details);
-    }else{const note=document.createElement('p');note.textContent=current.year===scene.baseline?'표식이 작은 것은 어둡다는 뜻이 아닙니다. 같은 관측을 뺀 출발점에서, 이후의 변화가 드러납니다.':'빛이 달라지는 위치를 먼저 보세요. 마지막 관측에 도착하면 그 시기의 기록을 함께 읽습니다.';card.append(note);}
+    }
+    card.append(details);
     const play=document.createElement('button');play.className='text-action';play.textContent=arrived?'이 장소의 변화 다시 보기':'이 자리의 변화 재생';play.addEventListener('click',startPlay);card.append(play);
     const back=document.createElement('button');back.className='text-action';back.textContent='이전 감상으로 돌아가기';back.addEventListener('click',leaveCase);card.append(back);
     target.append(card);return;
@@ -219,12 +267,12 @@ function showContext(){
 }
 function enterCase(id){
   const scene=caseScene(manifest,data,id);if(!scene)return;
-  stop();returnState={selected,islandFocus,year:current.year,pinned};activeCase=scene;selected=null;islandFocus=false;pinned=null;hover=null;contrast=null;caseBounds=scene.bounds;
+  stop();clearStoryReveal();returnState={selected,islandFocus,year:current.year,pinned};activeCase=scene;selected=null;islandFocus=false;pinned=null;hover=null;contrast=null;caseBounds=scene.bounds;
   current=observation(data,scene.baseline,scene.baseline);motion.reset(current);fit();buildYearButtons();updateTitle();showDetail();syncFrame(motion.snapshot());schedule();startPlay();
 }
 function leaveCase(){
   if(!activeCase)return;
-  stop();const saved=returnState;activeCase=null;returnState=null;caseBounds=null;contrast=null;selected=saved?.selected??null;islandFocus=saved?.islandFocus??false;pinned=saved?.pinned??null;hover=null;
+  stop();clearStoryReveal();const saved=returnState;activeCase=null;returnState=null;caseBounds=null;contrast=null;selected=saved?.selected??null;islandFocus=saved?.islandFocus??false;pinned=saved?.pinned??null;hover=null;
   current=observation(data,saved?.year??data.years.at(-1));motion.reset(current);fit();buildYearButtons();updateTitle();showDetail();syncFrame(motion.snapshot());schedule();
 }
 function showDetail(){
@@ -239,7 +287,7 @@ function showDetail(){
   }else if(activeCase){
     const reading=caseReading(activeCase,current.year),arrived=current.year===activeCase.year;
     $('area-reading').hidden=true;$('detail-kicker').textContent=activeCase.label+' · 주변 관측';
-    $('detail-title').textContent=arrived?activeCase.title:current.year===activeCase.baseline?'같은 자리의 출발점에서':'이 자리의 빛을 따라갑니다.';
+    $('detail-title').textContent=arrived&&revealedScene===activeCase?activeCase.title:current.year===activeCase.baseline?'같은 자리의 출발점에서':arrived?'이 자리에 남은 빛의 변화':'이 자리의 빛을 따라갑니다.';
     $('detail-body').textContent=current.year===activeCase.baseline?period(current.baseline)+'년을 기준으로 이 장소의 이후 변화를 봅니다.':period(current.baseline)+'년보다 '+(reading.delta>0?'빛이 늘었습니다.':reading.delta<0?'빛이 줄었습니다.':'빛의 평균 차이가 없습니다.');
     $('detail-values').innerHTML=`<div class="value-line"><span>${esc(period(reading.baseline))} 기준</span><span>${fmt(reading.from)}</span></div><div class="value-line"><span>${esc(period(reading.year))} 관측</span><span>${fmt(reading.to)}</span></div><p class="delta ${reading.delta>0?'gain':reading.delta<0?'loss':''}">${signed(reading.delta)}</p><p class="value-note">nW/cm²/sr · 사각 범위의 면적 가중 평균<br>표식은 각 500m 구역의 변화입니다.</p>`;
   }else if(summary){
@@ -263,7 +311,7 @@ function legend(){
   svgText(svg,'작은 변화',{x:6,y:92,fill:'#8e9eac','font-size':9});svgText(svg,'큰 변화',{x:264,y:92,'text-anchor':'end',fill:'#c3d1dc','font-size':9});
 }
 async function load(id){
-  requested=id;stop();const request=++generation;$('map-status').textContent='실제 관측을 불러오고 있습니다.';$('map-status').hidden=false;$('retry').hidden=true;stage.classList.add('loading');
+  requested=id;stop();clearStoryReveal();const request=++generation;$('map-status').textContent='실제 관측을 불러오고 있습니다.';$('map-status').hidden=false;$('retry').hidden=true;stage.classList.add('loading');
   try{
     if(!manifest)manifest=await json('./data/manifest.json');
     const selectedRegion=manifest.regions.find(r=>r.id===id);if(!selectedRegion)throw Error('Region unavailable');
@@ -274,16 +322,25 @@ async function load(id){
     data=grid;geo=geometry;region=selectedRegion;selected=null;pinned=null;hover=null;caseBounds=null;islandFocus=false;activeCase=null;returnState=null;contrast=null;
     current=observation(data,data.years.at(-1));motion=createObservationTransition(current);
     document.querySelectorAll('[data-region]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.region===id)));
-    buildYearButtons();
+    highlightedDistrict=null;buildDistrictSelect();buildYearButtons();
     $('source-note').textContent=manifest.period?'자료: NASA Black Marble 월간 야간광 합성 관측. 표기된 두 월의 집계값을 비교합니다.':'자료: WorldPop에 공개된 EOG 기반 연평균 야간광 관측. 2015–2023년의 공개 자료를 비교합니다.';
     $('geography-caption').textContent=(data.context?.lines?.some(l=>l.kind==='river')?'회색 강 선은 실제 폭이 아닌 위치 기준입니다. ':'')+'북쪽은 위쪽 · 작은 위치도에서 도시 안의 자리를 확인합니다.';
     $('context-source').replaceChildren();if(data.context?.source){const a=document.createElement('a');a.textContent=data.context.source.attribution||'지형: OpenStreetMap contributors';a.href=data.context.source.url||'https://www.openstreetmap.org/copyright';$('context-source').append(a);}
     $('map-status').hidden=true;stage.classList.remove('loading');fit();updateTitle();showDetail();syncFrame(motion.snapshot());schedule();
   }catch(error){if(request!==generation)return;console.error('Read study unavailable',error);$('map-status').textContent='이 지역의 관측을 확인할 수 없습니다. 연결을 확인한 뒤 다시 불러와 주세요.';$('retry').hidden=false;}
 }
-function queueNext(){clearTimeout(timer);if(!playing)return;timer=setTimeout(()=>{settle();const index=years().indexOf(current.year)+1;if(index>=years().length){stop();return;}showYear(years()[index]);queueNext();},pace());}
+function queueNext(delay=pace()){
+  clearTimeout(timer);if(!playing)return;
+  timer=setTimeout(()=>{
+    if(motion.snapshot().transitioning){const frame=motion.frame(performance.now(),{reduced:reduced.matches});syncFrame(frame);schedule();queueNext(frame.remainingMs+playbackTiming(pace()).dwellMs);return;}
+    const remainingDwell=playbackTiming(pace()).dwellMs-(performance.now()-arrivedAt);
+    if(remainingDwell>0){queueNext(remainingDwell);return;}
+    const index=years().indexOf(current.year)+1;if(index>=years().length){stop();return;}
+    showYear(years()[index]);queueNext();
+  },delay);
+}
 function startPlay(){
-  if(!current||stage.classList.contains('loading'))return;stop();playing=true;let index=years().indexOf(current.year);if(index>=years().length-1)index=0;showYear(years()[index],false);$('play-years').textContent='Ⅱ 멈춰 보기';$('playing-status').textContent='관측에 도착하면 설명도 함께 바뀝니다';queueNext();
+  if(!current||stage.classList.contains('loading'))return;stop();playing=true;let index=years().indexOf(current.year);if(index>=years().length-1)index=0;showYear(years()[index],false);$('play-years').textContent='Ⅱ 멈춰 보기';$('playing-status').textContent='이동한 뒤 잠시 머물며 같은 자리를 봅니다';queueNext(playbackTiming(pace()).dwellMs);
 }
 new ResizeObserver(()=>{const r=stage.getBoundingClientRect();width=r.width;height=r.height;const dpr=Math.min(devicePixelRatio,2);canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);fit();}).observe(stage);
 document.querySelectorAll('[data-region]').forEach(b=>b.addEventListener('click',()=>load(b.dataset.region)));
@@ -294,6 +351,11 @@ canvas.addEventListener('pointermove',e=>{if(!current||!view||stage.classList.co
 canvas.addEventListener('pointerleave',()=>{hover=null;schedule();});
 canvas.addEventListener('click',e=>{if(!current||!view||stage.classList.contains('loading'))return;const r=canvas.getBoundingClientRect(),[x,y]=inverse(e.clientX-r.left,e.clientY-r.top);pinned=hitCell(districtCells(current.cells,selected).filter(inCase),x,y,step())?.id??null;showDetail();drawGeography();schedule();});
 $('play-years').addEventListener('click',()=>playing?stop():startPlay());
-$('play-speed').addEventListener('change',()=>{settle();if(playing)queueNext();});
+$('play-speed').addEventListener('change',()=>{
+  if(!motion||!playing)return;
+  const timing=playbackTiming(pace()),state=motion.retime({now:performance.now(),duration:timing.transitionMs});
+  syncFrame(state);schedule();queueNext(state.remainingMs+timing.dwellMs);
+});
+$('district-select').addEventListener('change',()=>selectDistrict($('district-select').value||null));
 reduced.addEventListener('change',()=>schedule());
 legend();load('seoul');

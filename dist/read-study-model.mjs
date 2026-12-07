@@ -1,12 +1,15 @@
 export const NEUTRAL = .5;
-export const MAX_GLYPH_WIDTH = .82;
+export const MAX_GLYPH_WIDTH = .84;
 export const signOfChange = value => Math.abs(value) <= NEUTRAL ? 0 : Math.sign(value);
 
 // One absolute, continuous scale across places, years and comparison periods.
 // These are display-width knots, not classes or a proportional-area claim.
+// More width is reserved for the small and middle changes present in all three
+// cities. The neutral edge still emerges from zero; there is no minimum-size
+// clamp that would make barely non-neutral observations look substantial.
 export const GLYPH_KNOTS = Object.freeze([
-  {value:.5,width:0}, {value:1,width:.22}, {value:2,width:.30},
-  {value:5,width:.43}, {value:10,width:.55}, {value:20,width:.65},
+  {value:.5,width:0}, {value:1,width:.24}, {value:2,width:.34},
+  {value:5,width:.49}, {value:10,width:.61}, {value:20,width:.68},
 ].map(Object.freeze));
 
 export function glyphSize(delta, step) {
@@ -19,7 +22,8 @@ export function glyphSize(delta, step) {
   // The high-value tail approaches the in-cell width bound without clipping
   // source values into a single maximum class. The reciprocal is stable for
   // very large finite observations, and is strict throughout published data.
-  return step*(MAX_GLYPH_WIDTH-.17*(80/(magnitude-20+80)));
+  const last = GLYPH_KNOTS.at(-1);
+  return step*(MAX_GLYPH_WIDTH-(MAX_GLYPH_WIDTH-last.width)*(80/(magnitude-last.value+80)));
 }
 
 export const GLYPH_ANCHORS = Object.freeze([1,5,10,20,100].map(value =>

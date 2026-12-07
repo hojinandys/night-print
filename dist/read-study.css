@@ -19,3 +19,21 @@
 /* Keep the time controls attached to the map while a place's reading grows. */
 .reading.case-mode{display:flex;flex-direction:column;padding-top:44px}.case-mode .place-story{order:0;padding-top:0}.case-mode .key{order:1;border-top:1px solid #ffffff1b;border-bottom:0;margin-top:24px;padding-top:22px}.map-section .timeline{gap:16px}.map-section #playing-status{width:100%;margin:0}.case-mode .context-story{margin-top:16px}.case-mode .in-map-story .context-note{font-size:9px;line-height:1.7}.case-mode .in-map-story .case-question{font-size:15px}
 @media(max-width:720px){.reading.case-mode{padding-top:0}.map-section .timeline{gap:14px}.case-mode .key{margin-top:22px}}
+
+/* Keep the existing light/material palette; geography is a separate reading layer. */
+.map-guide{display:flex;align-items:center;gap:15px;min-height:41px;font-size:11px;border-bottom:1px solid #ffffff0c}
+#map-key-baseline{font-size:10px;color:#a1b1be}.district-finder{margin-left:auto;display:flex;align-items:center;gap:9px;color:#8397a7;font-size:10px}
+.district-finder select{max-width:160px;font:11px NightGothic,sans-serif;color:#cedae3;background:#111923;border:1px solid #4b607249;border-radius:3px;padding:6px 7px;cursor:pointer}
+.district-halo{fill:none;stroke:#080e16;stroke-opacity:.7;stroke-width:3.6;vector-effect:non-scaling-stroke;pointer-events:none}
+.district-line{stroke-opacity:.57;stroke-width:1}.district-line.selected,.district-line.highlighted{stroke:#edf6fc;stroke-width:2;stroke-opacity:1}
+.district-halo.selected,.district-halo.highlighted{stroke-width:5;stroke-opacity:.9}
+.map-label{font-size:12px;font-weight:700;padding:5px 7px;color:#e8eff4;background:#0b121bd9;border-color:#a3b9c52c;box-shadow:0 1px 6px #0005}
+.map-label.neighbor{font-size:11px;font-weight:400;color:#9caebd;background:#0b121bbc;border-color:#6f84991f}
+.map-label.neighbor:hover,.map-label.neighbor:focus-visible{color:#14212b;background:#e5ebf0}
+.overview-locator{fill:none;stroke:#fff;stroke-width:1.4}.overview-selected{fill:#c3d7e5;stroke:#fff;stroke-width:1.1}
+.story-slot{position:relative}.story-record{visibility:hidden}.story-record.is-visible{visibility:visible;animation:record-arrives .65s ease-out both}
+.story-waiting{position:absolute;top:0;left:0;right:0;color:#c4d4df!important;line-height:1.9}
+@keyframes record-arrives{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+@media(max-width:1050px){.map-label{font-size:11px}.map-label.neighbor{font-size:10px}.map-guide{gap:11px}.district-finder{gap:5px}}
+@media(max-width:720px){.map-guide{gap:12px;flex-wrap:wrap;padding:6px 0;min-height:44px}.district-finder>span{display:none}.district-finder select{max-width:135px;font-size:10px}.map-label{font-size:10px;padding:5px}.map-label.neighbor{font-size:10px}#map-key-baseline{font-size:9px}.map-stage{height:530px}}
+@media(prefers-reduced-motion:reduce){.story-record.is-visible{animation:none}}

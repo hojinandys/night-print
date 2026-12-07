@@ -1,4 +1,4 @@
-import { signOfChange } from './read-study-model.mjs?v=9fd9a250ef2f';
+import { signOfChange } from './read-study-model.mjs?v=15bba76f865b';
 import { eligiblePlaceStories, observationSummary, projectPlace } from './place-stories.mjs?v=8a5b4c065740';
 
 const finite = value => typeof value === 'number' && Number.isFinite(value);

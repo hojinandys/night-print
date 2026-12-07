@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateCells, observation, glyphSize, signOfChange, districtCells, mapBounds, hitCell, GLYPH_ANCHORS, GLYPH_KNOTS, GLYPH_BANDS, magnitudeBand, interpolateGlyph, largestPolygon } from '../dist/read-study-model.mjs';
+import { validateCells, observation, glyphSize, signOfChange, districtCells, mapBounds, hitCell, MAX_GLYPH_WIDTH, GLYPH_ANCHORS, GLYPH_KNOTS, GLYPH_BANDS, magnitudeBand, interpolateGlyph, largestPolygon } from '../dist/read-study-model.mjs';
 
 const near = (actual, expected, tolerance = 1e-12) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} differs from ${expected}`);
 const grid = () => ({
@@ -43,7 +43,7 @@ test('continuous magnitudes remain ordered, symmetric and inside the original so
     for (const magnitude of [.500001,.6,1,1.5,2,3,5,7,10,15,20,25,50,100,179.11,200,1000,10000]) {
       const size=glyphSize(magnitude,step);
       assert.ok(size>prior,'Every distinct non-neutral value can change size');
-      assert.ok(size<step*.82,'No finite value in this range is clipped into a maximum class');
+      assert.ok(size<step*MAX_GLYPH_WIDTH,'No finite value in this range is clipped into a maximum class');
       near(size,glyphSize(-magnitude,step));
       assert.ok(size*Math.sqrt(3)/3<step/2,'Even the furthest tip stays inside its source cell');
       near(size/step,glyphSize(magnitude,1));
@@ -74,6 +74,19 @@ test('published examples that were hidden within one class now have visible move
   }
 });
 
+test('small and middle changes remain distinguishable at a district reading scale without a minimum-size jump', () => {
+  // A 40px source cell approximates a closer district view. These changes are
+  // common in the actual grids, so they must not collapse into near-equal marks.
+  for (const [a,b] of [[1,2],[2,5],[5,10]]) {
+    assert.ok(glyphSize(b,40)-glyphSize(a,40)>=3.9,
+      'Each reference change differs by at least about four pixels in width');
+    near(glyphSize(-b,40)-glyphSize(-a,40),glyphSize(b,40)-glyphSize(a,40));
+  }
+  assert.ok(glyphSize(.51,40)<.2,'Barely non-neutral values must still begin near zero');
+  assert.ok(glyphSize(10,40)<40*.7,'Middle changes leave space within their cells');
+  assert.ok(MAX_GLYPH_WIDTH*Math.sqrt(3)/3<.5,'The largest triangle tip cannot cross its cell');
+});
+
 test('glyph transitions preserve exact observation endpoints and fixed-baseline direction', () => {
   for (const from of [-25,-5,-.5,0,.25,1,8,25]) for (const to of [-30,-2,-.25,0,.5,3,20,30]) {
     for (const [t,delta] of [[0,from],[1,to]]) assert.deepEqual(interpolateGlyph(from,to,t,10),{delta,sign:signOfChange(delta),size:glyphSize(delta,10)});
@@ -81,7 +94,7 @@ test('glyph transitions preserve exact observation endpoints and fixed-baseline 
       const shape=interpolateGlyph(from,to,t,10);
       near(shape.delta,from*(1-t)+to*t);
       assert.equal(shape.sign,signOfChange(shape.delta));
-      assert.ok(Number.isFinite(shape.size) && shape.size>=0 && shape.size<=8.2+1e-12);
+      assert.ok(Number.isFinite(shape.size) && shape.size>=0 && shape.size<=10*MAX_GLYPH_WIDTH+1e-12);
       const reverse=interpolateGlyph(-from,-to,t,10);
       near(reverse.size,shape.size);
       assert.equal(reverse.sign,shape.sign ? -shape.sign : 0);
