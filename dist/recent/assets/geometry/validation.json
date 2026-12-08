@@ -1,10 +1,10 @@
 {
-  "checked_utc": "2026-11-23T10:21:34.306183+00:00",
+  "checked_utc": "2026-12-08T15:09:14.679932+00:00",
   "validated": true,
   "frames": 12,
   "regions": 3,
-  "bytes": 13440194,
-  "source_facts_sha256": "64923d057a5d3e0ac32f9b8b51c9f0a7142883db9d6de14785e378148282356b",
+  "bytes": 12755239,
+  "source_facts_sha256": "313ec69f4f9f28d5320e21a68aa76fcd8b100b484288548f468af07c54bd978b",
   "all_source_values_exact": true,
   "all_blender_vertices_exact": true,
   "blender_version": "4.4.0",
@@ -12,36 +12,36 @@
     {
       "region": "seoul",
       "kind": "static",
-      "url": "assets/geometry/seoul/static-bf1e06b56281.npg.gz",
-      "sha256": "bf1e06b562810dda060a2be9ced5515be3afff50a54ad0258c55b5a55e2895d3",
-      "bytes": 505327
+      "url": "assets/geometry/seoul/static-0c5b19c1500a.npg.gz",
+      "sha256": "0c5b19c1500a6a6b9ab4da5aa536086501442cbfde2d793fb5f24ff60af9552d",
+      "bytes": 506114
     },
     {
       "region": "seoul",
       "mode": "absolute",
       "year": 2025,
-      "url": "assets/geometry/seoul/absolute/2025-718b49768b0e.npg.gz",
-      "sha256": "718b49768b0ea3c6daa6429e49e78898bd9c3e254563d0bbb2eda4139585a485",
-      "bytes": 652320,
+      "url": "assets/geometry/seoul/absolute/2025-d71d87811c94.npg.gz",
+      "sha256": "d71d87811c947af19f809ec3cdfd797fc30f6c28ac414ec2f2e1652e06105b06",
+      "bytes": 661400,
       "source_values_exact": true,
-      "blender_position_sha256": "abc5ffd3385ae236de0dbf46a8e93ddf4b95b1c24b6b526c86dc833d5275f72b"
+      "blender_position_sha256": "3dd07adb1e389d135ddcb63582bebe668f44454e5584a7e73bede32f2be3e7a5"
     },
     {
       "region": "seoul",
       "mode": "absolute",
       "year": 2026,
-      "url": "assets/geometry/seoul/absolute/2026-ac872243f24d.npg.gz",
-      "sha256": "ac872243f24db5a3061bd001a9623fc11ecda1b05e252e0d3391149ce5efbdef",
-      "bytes": 668453,
+      "url": "assets/geometry/seoul/absolute/2026-d6b5fe719af3.npg.gz",
+      "sha256": "d6b5fe719af3842d11545db573bcd24d1b8ec179ffbb7ce8eecbd1212160aedc",
+      "bytes": 663165,
       "source_values_exact": true,
-      "blender_position_sha256": "40d4c12fdbf11b1bb0196e97d34bceb7adc3b72bcfd86552d8bf5786bd743bd0"
+      "blender_position_sha256": "d3d9108c66d2598063313894ac7878916ce28c1eff294be859e63d7da0a0a536"
     },
     {
       "region": "seoul",
       "mode": "change",
       "year": 2025,
-      "url": "assets/geometry/seoul/change/2025-05ae80dbe73f.npg.gz",
-      "sha256": "05ae80dbe73f4e6201a768cf4ab943dbd282965590972d6993a05afd34898b30",
+      "url": "assets/geometry/seoul/change/2025-394ed34213fe.npg.gz",
+      "sha256": "394ed34213fe3f17e2cbb0d876e5319b72dbbe9d924e93ef542d7f628938ab58",
       "bytes": 141171,
       "source_values_exact": true,
       "blender_position_sha256": "d384c0ad826a3ba7b5a1dcac2d9acdf0e15f599c8f2e425dcbb0ad13840f6af2"
@@ -50,105 +50,105 @@
       "region": "seoul",
       "mode": "change",
       "year": 2026,
-      "url": "assets/geometry/seoul/change/2026-5cf4fb1b3388.npg.gz",
-      "sha256": "5cf4fb1b338831efa89c6ebaf4402847fa86b8a68f47cc7bf6be739d5f3d4fa3",
-      "bytes": 1017281,
+      "url": "assets/geometry/seoul/change/2026-b2e6f8bda241.npg.gz",
+      "sha256": "b2e6f8bda2417527d9081d2085198fbfc3a3cec595e6760a0f29db0c9e5a5875",
+      "bytes": 933609,
       "source_values_exact": true,
-      "blender_position_sha256": "1d5f17703142a6fd6759cde9e7dcda27e39ac3e556ee8dc92e21c82165ee533e"
+      "blender_position_sha256": "6706589572d95823602aee894e5517e81b5313b823c66c113d41fae40465a426"
     },
     {
       "region": "busan",
       "kind": "static",
-      "url": "assets/geometry/busan/static-ff15f2b070ce.npg.gz",
-      "sha256": "ff15f2b070cec84cd89f0bd878e968bc301397f36735dbad253122d7f5236a0c",
-      "bytes": 584930
+      "url": "assets/geometry/busan/static-2cbcfe6cfd7d.npg.gz",
+      "sha256": "2cbcfe6cfd7db3ecbaad82157cb32a5fc12caf0b17aec7b590f688f164b4eba5",
+      "bytes": 582264
     },
     {
       "region": "busan",
       "mode": "absolute",
       "year": 2025,
-      "url": "assets/geometry/busan/absolute/2025-c15498709416.npg.gz",
-      "sha256": "c1549870941627865bab62499ef572440b8915ace8a7225a710727bd990c298f",
-      "bytes": 962101,
+      "url": "assets/geometry/busan/absolute/2025-bfcda4c74968.npg.gz",
+      "sha256": "bfcda4c749681a064117796a092d8cf718c3e7e64d2deedb2cf84b15e9d36928",
+      "bytes": 969967,
       "source_values_exact": true,
-      "blender_position_sha256": "a19db36cb373f0f3825b12ddf688f82da8622a862b6eceaf19385dfd3acb943c"
+      "blender_position_sha256": "5b21a4a896ea65ad2a7d7fe9a3ee0242a30200b07dc91990d9d9e50d8f19dac1"
     },
     {
       "region": "busan",
       "mode": "absolute",
       "year": 2026,
-      "url": "assets/geometry/busan/absolute/2026-b5bf86fcd10f.npg.gz",
-      "sha256": "b5bf86fcd10f457092e26abf1b7e76f3fbf56215489af8122f32d374310f9c62",
-      "bytes": 983485,
+      "url": "assets/geometry/busan/absolute/2026-c1384ba6f993.npg.gz",
+      "sha256": "c1384ba6f99307de8ab3a3903ef46d45c1f88c80461ac88a2237b111cfba3add",
+      "bytes": 995597,
       "source_values_exact": true,
-      "blender_position_sha256": "2d6aca7e13a9b0bb5971282863d00385a211adeecf8ed50841a3c98d6d8f9de3"
+      "blender_position_sha256": "6e4f1a3124fbff89c2f96b62eb3de7ba6d13d357da7fa2d4d45050da15ac3a94"
     },
     {
       "region": "busan",
       "mode": "change",
       "year": 2025,
-      "url": "assets/geometry/busan/change/2025-6281354b5b8a.npg.gz",
-      "sha256": "6281354b5b8aff988ca48e78ae77917425cbf7c75301a5f403a2aaf9bfc01e0c",
-      "bytes": 178767,
+      "url": "assets/geometry/busan/change/2025-94fa568f807c.npg.gz",
+      "sha256": "94fa568f807c776104e2d90ae0781a4d421b7c9a12e2c3796b884f3c3a70f263",
+      "bytes": 178920,
       "source_values_exact": true,
-      "blender_position_sha256": "fdd6bdb93af4fa0f454d408d5fe937d79e871a71d1843609917ac3299a6e03cb"
+      "blender_position_sha256": "79b2c27d034a6526ef9c7c09e05832007968aac6f66d71dbe7317754af7fbf76"
     },
     {
       "region": "busan",
       "mode": "change",
       "year": 2026,
-      "url": "assets/geometry/busan/change/2026-218b9270c042.npg.gz",
-      "sha256": "218b9270c042d64ec5ae408f253d114fdf88edd54bc8b37ab1b4482a1b985c2c",
-      "bytes": 1068392,
+      "url": "assets/geometry/busan/change/2026-4552de5d12db.npg.gz",
+      "sha256": "4552de5d12dba4dcd4ba1c4515246b13900cb6131e0e1f2d6f08569c3f6255a5",
+      "bytes": 1050131,
       "source_values_exact": true,
-      "blender_position_sha256": "8316e2cc7374fd4717b955fb9c6dc1a2186feeaf4448c41f5e33c21762121ac7"
+      "blender_position_sha256": "a9f2a14959e0ff8d22e0cb83090434254edc20f693b60646ef509967da87b14a"
     },
     {
       "region": "jeju",
       "kind": "static",
-      "url": "assets/geometry/jeju/static-e21c2478a8b9.npg.gz",
-      "sha256": "e21c2478a8b95a3003b7ed31063a7d6cc34816c2442e3c0f239bf725ab0ce1c5",
-      "bytes": 951403
+      "url": "assets/geometry/jeju/static-ce1be613f48b.npg.gz",
+      "sha256": "ce1be613f48bbce855c2ca02713230f46b889fcc32c5b946740c7f6cad51f898",
+      "bytes": 904816
     },
     {
       "region": "jeju",
       "mode": "absolute",
       "year": 2025,
-      "url": "assets/geometry/jeju/absolute/2025-a0b57fbda579.npg.gz",
-      "sha256": "a0b57fbda5796c6926a429c3c4de6c54d1cecdb573d9335b9b8954fc1c6ec3ef",
-      "bytes": 1820760,
+      "url": "assets/geometry/jeju/absolute/2025-7f424c29216d.npg.gz",
+      "sha256": "7f424c29216d3c1a72ffe6b4c9c48ff8c86671e8a269dfb19913be8904e97605",
+      "bytes": 1635103,
       "source_values_exact": true,
-      "blender_position_sha256": "265981fc8155f7f83dc5ea00b6dcd79c765a1abce8d71382a1561b2353f7672f"
+      "blender_position_sha256": "2e26b99f5eb8aeb6de5e0aa7810b9244508af899683269a61a2839591467a7d2"
     },
     {
       "region": "jeju",
       "mode": "absolute",
       "year": 2026,
-      "url": "assets/geometry/jeju/absolute/2026-141294aa7fd8.npg.gz",
-      "sha256": "141294aa7fd835813381e0afe54ae8b343bfc504be294cf840d79fa84e0f0414",
-      "bytes": 1853432,
+      "url": "assets/geometry/jeju/absolute/2026-b89f3b6c539b.npg.gz",
+      "sha256": "b89f3b6c539bd08313499df8f84a5835d85e804b2e8141b956851542ba465a91",
+      "bytes": 1671807,
       "source_values_exact": true,
-      "blender_position_sha256": "54155fc5757bf8e481c46b717cb35a7a34638fad1e72fd1a82fbe8b0eb3dc8dc"
+      "blender_position_sha256": "04d4ddb0e2495be7057c40d3f7e606c1b69e4964b1f5c662c70e97294e8dd280"
     },
     {
       "region": "jeju",
       "mode": "change",
       "year": 2025,
-      "url": "assets/geometry/jeju/change/2025-b97983b41934.npg.gz",
-      "sha256": "b97983b419345174558258ac2859daa426f4ec7209f6b0254d3ea8b84648a730",
-      "bytes": 424506,
+      "url": "assets/geometry/jeju/change/2025-dccb7e550a67.npg.gz",
+      "sha256": "dccb7e550a67e93b55705ca96f1ab06a6805680bf5ca4641c298aa68f7d691c4",
+      "bytes": 389092,
       "source_values_exact": true,
-      "blender_position_sha256": "5e1d37f47c9470e21395522ce2d11d175ff86792605932608aedda49a78d07f2"
+      "blender_position_sha256": "839479d21402ac94e9e2c386478541905559a1a2b2023728037723c580f7c18f"
     },
     {
       "region": "jeju",
       "mode": "change",
       "year": 2026,
-      "url": "assets/geometry/jeju/change/2026-d8ca7ca7abaf.npg.gz",
-      "sha256": "d8ca7ca7abaf9cb4a702c6537308567f39f015a6079c1edf4161ab416889bce8",
-      "bytes": 1627866,
+      "url": "assets/geometry/jeju/change/2026-40186656343d.npg.gz",
+      "sha256": "40186656343d47db39a12fc3deb99d7779d0d8063d2b80af8caedf6720f549b0",
+      "bytes": 1472083,
       "source_values_exact": true,
-      "blender_position_sha256": "3da14ba2626412b3150a3dc1b1b592959b7091f7d05b2051caa7a625d1cd7ade"
+      "blender_position_sha256": "bb7c64b138c1e32957b0f780975d34dfbe7756d7281a7beaee8b61879bb70de6"
     }
   ]
 }

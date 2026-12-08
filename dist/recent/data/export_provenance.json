@@ -1,86 +1,86 @@
 {
-  "created_utc": "2026-11-23T10:06:23.653139+00:00",
+  "created_utc": "2026-12-08T15:09:08.377350+00:00",
   "observed_years": [
     2025,
     2026
   ],
-  "source_facts_sha256": "64923d057a5d3e0ac32f9b8b51c9f0a7142883db9d6de14785e378148282356b",
+  "source_facts_sha256": "313ec69f4f9f28d5320e21a68aa76fcd8b100b484288548f468af07c54bd978b",
   "frames": [
     {
       "url": "assets/frames/seoul/absolute/2025.webp",
-      "bytes": 176994,
-      "source_render_sha256": "d3d1a2456072b5731414e1c942f1e230ccabca991736b39eb77b288b1157c8da",
-      "sha256": "36ec6ca0e4752c47ed73fc9ce16949db1bb2019b7dd8619fe21cedabb3e5c8f8"
+      "bytes": 178730,
+      "source_render_sha256": "640a733208fb9e9489925e93a424137a721b703508c7fffbeed4918146add63d",
+      "sha256": "002d9c18582a4d5e38d5349d320bbb097abab79e25fbbd088a7535cde85fa469"
     },
     {
       "url": "assets/frames/seoul/absolute/2026.webp",
-      "bytes": 179420,
-      "source_render_sha256": "5c7610c2e496ef17328f755cd782f4c07fe40512ff7e116de7e17b0c69e8308f",
-      "sha256": "0fae2b390bee28a047546426aeadf0f3cd5c5b2b02cc42a90f6b33f1d5c8565d"
+      "bytes": 177312,
+      "source_render_sha256": "130c930e3bda2becd0f06f90dd42621d10faea6f7cf26bf9be2046092bc96a23",
+      "sha256": "b8431750790fda35eebaefa3041e89cb9153a078b602bbbb415c1ade5c266686"
     },
     {
       "url": "assets/frames/seoul/change/2025.webp",
-      "bytes": 29418,
-      "source_render_sha256": "386faabab59e5363404a4d5cd18798c54b31249194337cddc9d3354d55bcb68f",
-      "sha256": "c9c53c31dd7e227e0a6223925cc31bebee28374a76b19700382b43e444adbbaa"
+      "bytes": 29414,
+      "source_render_sha256": "ee2c85b66bb5c4c7ccd12840207d4312b57e6a765729020995748e52b5236a60",
+      "sha256": "df05b07e37d3b42efeb6239ececa8f928e4a534e572e45a092b4536cbdbf0faf"
     },
     {
       "url": "assets/frames/seoul/change/2026.webp",
-      "bytes": 196576,
-      "source_render_sha256": "1dafeae222bbe632d074e8e748326f4450e00ebba6b476f929b1d076094524d7",
-      "sha256": "a23625eb78d7331529f4def50141619d637637a25aca6cd185a835de213a1f90"
+      "bytes": 196080,
+      "source_render_sha256": "ce4e7951476514f53a8302920f0d8720b35d181907b1f48627f8e3d768b6b7cb",
+      "sha256": "9e5de2b6d7d0aa70322115ff627788e26719737feeda3a21dba17f04b3a507d7"
     },
     {
       "url": "assets/frames/busan/absolute/2025.webp",
-      "bytes": 170098,
-      "source_render_sha256": "8a22a768f94c943b88c1baabda03372d191c7e2e3862a93f2dc3b1716e8a7639",
-      "sha256": "d55021b04bd2008415b407253f1e4f4c00e80ea1ebdd5fd4e2914a9c085d7a61"
+      "bytes": 170450,
+      "source_render_sha256": "93b85c7b7b453ca34456d5c227f496bb8b023da30d2d8f15f557967984c0bfc1",
+      "sha256": "910b1294e56d991729d9837319a4c034da0f00a837aa74fca2b6517242812326"
     },
     {
       "url": "assets/frames/busan/absolute/2026.webp",
-      "bytes": 172620,
-      "source_render_sha256": "572cb61c258bf440d3acdb1c3c71859b26eb0e21ffac19c845b86dd58b467988",
-      "sha256": "e74c8e0acff02fbc11ef53506c17a7e39bec4980362432612505c87b8da070a2"
+      "bytes": 173522,
+      "source_render_sha256": "f18dd3d8a668f035c25645ca5e538daea05214894aeee34e4d0e5aff362e8be0",
+      "sha256": "a29f6872d0ff6eb86e8b9ec91a8afef423fcfd0fe8a5e8d82a17babebb5f8f7f"
     },
     {
       "url": "assets/frames/busan/change/2025.webp",
-      "bytes": 36454,
-      "source_render_sha256": "d7583fe68f36209f57b9ea828640cee216b5379af69e98fdec20235f75a13a0d",
-      "sha256": "e4ce5d81ea0b73aeb0631bffd6fdc0a4119f4b15d0d8a3f84ecd251e94cf8584"
+      "bytes": 36484,
+      "source_render_sha256": "fb393c97e72d66a4aff93587a7315820ad65537500d0b41730c36e3510687274",
+      "sha256": "959bf588a712ca683de314c3c73b1147844082e71bc57b0fab5a1ee87a081bd3"
     },
     {
       "url": "assets/frames/busan/change/2026.webp",
-      "bytes": 181388,
-      "source_render_sha256": "deb3b41347ce22185ec2d73d15d21cd2d82bde427d6c604c75bfc33c95287c88",
-      "sha256": "c7a36391a556c3cd27163e2728028cb4dd94e991bd5b3b843dcf4b2e6b9eff4d"
+      "bytes": 180870,
+      "source_render_sha256": "378b6d226b00a664a365da79dae9b2fd91ec1d16f022a5331eff2f1bb1c68c52",
+      "sha256": "8c4a976be41057190109b270f3b0fc963cb28c5a4deb1941cbc9ecc3aae52d2d"
     },
     {
       "url": "assets/frames/jeju/absolute/2025.webp",
-      "bytes": 124184,
-      "source_render_sha256": "a101f3d14541c72c58b94132ebb002ed9f745d2c8ecd08d449e4b4c72bee741b",
-      "sha256": "23853ef18da06f8d1d888b4710cf4138a20530106f7f193f2485f25d7cb502a7"
+      "bytes": 121018,
+      "source_render_sha256": "ec6f1ee62218c46b7c9ed666c6795547cf2f40124b1bb7a60979cebec1d9fefa",
+      "sha256": "41f01c9df8ef3417120027d40be88cde1c4f490601347ad986f63044507d2cce"
     },
     {
       "url": "assets/frames/jeju/absolute/2026.webp",
-      "bytes": 125806,
-      "source_render_sha256": "e7abedf5f72e7cdfe82e466447711066603adbb849bcc477cd415caa3fe7be1f",
-      "sha256": "293a7ef2d09c3b562c3451ec7d374e9b248c90f31454728c6e9a2be1b7416b69"
+      "bytes": 122480,
+      "source_render_sha256": "71f8d0a0a65ac08d189376394063b5ff71f865d67fca89588065e59c896d8dd4",
+      "sha256": "302a11bbb5418f36fc948b3ff0685f98d88c7ce4b4efa0e0bed36008e4581cc6"
     },
     {
       "url": "assets/frames/jeju/change/2025.webp",
-      "bytes": 25916,
-      "source_render_sha256": "0742af5cec6e3eb818c2398882cda38918a751b0550da22b280ed3c9f9dee1df",
-      "sha256": "52b40d4bf7b4fd14d3b5239179b60b7a93f4ac195b01118a5baca728c0780eb6"
+      "bytes": 27126,
+      "source_render_sha256": "86e8a19cc6709f2b451d3eaae33332cc07388f95f60eeaac1b55edae54a2796b",
+      "sha256": "46b039ece5c20f77b9e2ee9e970a8a1200aaef3855d9ec092b89ddbe47228614"
     },
     {
       "url": "assets/frames/jeju/change/2026.webp",
-      "bytes": 99732,
-      "source_render_sha256": "b846d2839dbdd6a8d0755c38bb0d64485109c3920379aadfb687654c8b4ab8a5",
-      "sha256": "a1307d659225a95485f05588f422be7ad6f77a010994a05f08d7ee0e8347c4a3"
+      "bytes": 93316,
+      "source_render_sha256": "98d0d4a4a30bf98235a7e097179fa0d6807201d54c0e1f07d6437926e292afa5",
+      "sha256": "7062d1d439cc267174d581286c395640b26beaf6daf76679fa84e3dfd9fe608b"
     }
   ],
   "frame_count": 12,
-  "total_frame_bytes": 1518606,
+  "total_frame_bytes": 1506802,
   "regions": 3,
   "districts": 43,
   "independent_values": "All region and district monthly means verified against saved facts.",
@@ -97,18 +97,18 @@
   "hotspot_basis": "Administrative representative point on fixed z=0 reference plane, not clicked pixel radiance.",
   "period": {
     "kind": "monthly_same_month",
-    "month": 10,
+    "month": 11,
     "labels": {
-      "2025": "2025.10",
-      "2026": "2026.10"
+      "2025": "2025.11",
+      "2026": "2026.11"
     },
     "start_dates": [
-      "2025-10-01",
-      "2026-10-01"
+      "2025-11-01",
+      "2026-11-01"
     ],
     "end_dates": [
-      "2025-10-31",
-      "2026-10-31"
+      "2025-11-30",
+      "2026-11-30"
     ],
     "baseline_moves": true,
     "comparison_note": "새 월이 발행되면 비교 기준도 전년 같은 달로 함께 이동합니다. 서로 다른 월간 판의 증감률은 같은 기준의 연속 추세가 아닙니다."

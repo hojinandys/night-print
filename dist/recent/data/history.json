@@ -1,7 +1,26 @@
 {
   "schema_version": 1,
-  "current_id": "652e6cc3072426d16333",
+  "current_id": "d4eca497c7687bf7bb83",
   "editions": [
+    {
+      "id": "d4eca497c7687bf7bb83",
+      "label": "2025.11 ↔ 2026.11",
+      "kind": "monthly_same_month",
+      "period_label": "2025.11 ↔ 2026.11",
+      "observed_from": "2025.11",
+      "observed_to": "2026.11",
+      "recorded_at": "2026-12-08T15:09:16.204537+00:00",
+      "manifest_url": "history/d4eca497c7687bf7bb83/manifest.json",
+      "is_current": true,
+      "reason": "새 관측 기간",
+      "summary": "관측 기간: 2025.10 ↔ 2026.10 → 2025.11 ↔ 2026.11",
+      "changes": [
+        "관측 기간: 2025.10 ↔ 2026.10 → 2025.11 ↔ 2026.11",
+        "기준 시점도 전년 같은 달로 이동합니다. 서로 다른 월간 판의 증감률을 연속 추세로 잇지 않습니다.",
+        "부산 공통 관측 면적: 99.43% → 99.54%",
+        "제주 공통 관측 면적: 96.32% → 89.50%"
+      ]
+    },
     {
       "id": "652e6cc3072426d16333",
       "label": "2025.10 ↔ 2026.10",
@@ -11,7 +30,7 @@
       "observed_to": "2026.10",
       "recorded_at": "2026-11-23T12:00:08.519197+00:00",
       "manifest_url": "history/652e6cc3072426d16333/manifest.json",
-      "is_current": true,
+      "is_current": false,
       "reason": "관측 기록 시작",
       "summary": "현재 공개된 관측 자료를 처음 보존했습니다. 과거 게시 이력은 소급해 만들지 않았습니다.",
       "changes": [
