@@ -4,8 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#080b10">
-  <meta name="description" content="서울·부산·제주의 실제 야간광이 차오르는 표면과 걷히는 빛의 흔적으로 이어지는 데이터 아트, 밤의 지문.">
-  <title>밤의 지문 — 겹쳐진 밤</title>
+  <meta name="description" content="밤의 지문 — 한강의 불빛과 사람들. 2021년과 2023년, 여섯 장소에서 달라진 빛과 활동을 함께 봅니다.">
+  <title>밤의 지문 — 한강의 불빛과 사람들</title>
+  <script>
+    // The monthly build copies this shell into recent/. Keep named and archived editions independent.
+    const landing = location.pathname.replace(/index\.html$/, '');
+    if ((landing === '/night-print/' || landing === '/') &&
+        !new URLSearchParams(location.search).has('region') && !location.hash) {
+      location.replace('./hangang/');
+    } else {
+      document.title = '밤의 지문 — 겹쳐진 밤';
+    }
+  </script>
   <link rel="stylesheet" href="./gallery.css?v=d643f051d52d">
   <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
   <script type="module" src="./gallery.js?v=d8837fbceed2"></script>

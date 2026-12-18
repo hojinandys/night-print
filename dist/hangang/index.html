@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b111b">
+<meta name="description" content="성호진의 데이터 아트 밤의 지문. 2021년과 2023년, 한강 여섯 곳의 야간광과 공원 이용객·상권 추정매출을 한 자리에 놓았다.">
+<title>밤의 지문 — 한강의 불빛과 사람들</title>
+<style>
+:root{color-scheme:dark;--paper:#0b111b;--text:#f9f9f6;--sub:#a8baca;--up:#ffc05c;--down:#75dcfc}
+*{box-sizing:border-box}
+body{margin:0;color:var(--text);background:var(--paper);font-family:Pretendard,'Apple SD Gothic Neo','Malgun Gothic',system-ui,sans-serif;letter-spacing:-.022em;word-break:keep-all}
+main{min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:clamp(20px,3vh,50px) 0}
+article{width:min(100vw,1400px,129vh);margin:auto}
+header,footer,.note{margin-inline:4.1%}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding-bottom:clamp(20px,3.2vh,38px)}
+h1{font-size:clamp(34px,4.5vw,68px);font-weight:800;line-height:1.06;letter-spacing:-.065em;margin:0}
+h1 span{display:inline-block;font-size:clamp(15px,1.55vw,23px);letter-spacing:-.035em;font-weight:500;margin-inline-start:1.35em;color:#dbe5eb}
+.years{font-size:clamp(14px,1.6vw,22px);font-weight:500;font-variant-numeric:tabular-nums;letter-spacing:.015em}
+figure{margin:0;position:relative}
+picture,img{display:block;width:100%;height:auto}
+img{aspect-ratio:595.276/302}
+#hotspots{position:absolute;inset:0;pointer-events:none}
+button{font:inherit}
+.pin,.position{position:absolute;pointer-events:auto;transform:translate(-50%,-50%);background:transparent;border:none;color:inherit;padding:0;cursor:pointer;touch-action:manipulation}
+.pin{width:16%;height:15%;border-radius:3px}
+.position{width:6%;aspect-ratio:1;border-radius:50%}
+.pin:focus-visible,.position:focus-visible{outline:1px solid #d8f6ff}
+.pin::after{content:'';position:absolute;bottom:0;left:17%;width:66%;height:1px;background:var(--sub);opacity:0;transform:scaleX(.3);transition:opacity .2s, transform .22s}
+@media(hover:hover){.pin:hover::after{opacity:.8;transform:scaleX(1)}}
+.pin[aria-pressed=true]::after{opacity:1;transform:scaleX(1)}
+.position.selected{box-shadow:inset 0 0 0 1px #d2ebf7bf;background:#d2ebf70c}
+.note{margin-top:clamp(18px,2.7vh,32px);min-height:5.6em;line-height:1.65;font-size:clamp(13px,1.15vw,17px)}
+.keys,.data,.metrics{display:flex;align-items:baseline;flex-wrap:wrap;gap:.3em 1.45em}
+.key{font-weight:650;white-space:nowrap}
+.up{color:var(--up)}.down{color:var(--down)}
+i{width:0;height:0;display:inline-block;vertical-align:.02em;border-inline:.48em solid transparent;border-bottom:.85em solid;margin-right:.45em}
+.down i{transform:rotate(180deg)}
+p{margin:.38em 0;color:var(--sub)}
+.data{position:relative;padding-right:2em}
+.data strong{font-size:1.14em}
+.metrics{font-variant-numeric:tabular-nums;font-weight:550}
+#close{position:absolute;inset:-.55em -.35em auto auto;padding:.3em;border:0;color:#fff;background:none;font-size:1.4em;cursor:pointer}
+footer{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:10px 16px;color:#91a6b7;font-size:clamp(10px,.93vw,12px);padding-top:12px;border-top:1px solid #283747}
+footer strong{font-size:1.1em;font-weight:500;color:#c2cdd6}
+.credits{display:flex;flex-wrap:wrap;gap:5px 15px}
+a{color:inherit;text-decoration:none}a:hover,a:focus-visible{color:#fff;text-decoration:underline}
+[hidden]{display:none!important}
+@media(max-width:720px) and (orientation:portrait){
+  main{padding:30px 0 24px}article{width:100%}header,footer,.note{margin-inline:6.3%}
+  header{padding-bottom:10px;align-items:flex-end}h1{font-size:38px}h1 span{display:block;margin:10px 0 0;font-size:15px}
+  .years{font-size:13px}img{aspect-ratio:390/320}
+  .pin{width:25%;height:15%}.position{width:8%}
+  .note{font-size:13px;margin-top:5px;min-height:12.4em;line-height:1.66}
+  .keys{gap:9px 18px}.keys>span:last-child{width:100%}
+  .metrics{display:grid;gap:0;font-size:.98em}footer{font-size:10.5px;line-height:1.5}
+  .credits{gap:3px 13px}
+}
+@media(max-height:620px) and (orientation:landscape){article{width:min(100vw,185vh)}main{padding-top:16px}header{padding-bottom:12px}h1{font-size:30px}.note{min-height:6.6em}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main><article>
+<header><h1>밤의 지문<span>한강의 불빛과 사람들</span></h1><span class="years">2021 — 2023</span></header>
+<figure aria-label="한강 여섯 곳의 야간광과 활동 변화">
+<picture><source media="(max-width:720px) and (orientation:portrait)" srcset="narrow.svg"><img src="river.svg" alt="여의도한강공원과 여의도역은 두 지표가 함께 늘었고 뚝섬은 함께 줄었다. 이촌과 반포는 빛이 줄고 이용객이 늘었다. 성수대교 남단은 빛이 늘고 추정매출이 줄었다."></picture>
+<div id="hotspots"></div>
+</figure>
+<section class="note" aria-live="polite" aria-atomic="true">
+<div id="legend">
+<div class="keys"><span class="key up"><i></i>증가</span><span class="key down"><i></i>감소</span><span>지명 아래 왼쪽은 밤의 밝기, 오른쪽은 공원 이용객이나 상권 추정매출의 변화입니다.</span></div>
+<p>한 칸은 가로세로 500m입니다. 빛이 많이 변할수록 삼각형이 커집니다. <span id="hint" hidden>지명을 누르면 두 해의 기록이 보입니다.</span></p>
+</div>
+<div id="details" hidden>
+<div class="data"><strong id="place"></strong><div class="metrics"><span id="light"></span><span id="activity"></span></div><button id="close" type="button" aria-label="전체 설명으로 돌아가기">×</button></div>
+<p id="story"></p>
+</div>
+</section>
+<footer>
+<strong>성호진　2026</strong>
+<div class="credits">
+<a href="https://doi.org/10.5258/SOTON/WP00772" target="_blank" rel="noopener">WorldPop · EOG 변환 (CC BY 4.0)</a>
+<a href="https://hangang.seoul.go.kr/www/utztnStats/utztnStats.do?mid=903" target="_blank" rel="noopener">서울시 미래한강본부</a>
+<a href="https://data.seoul.go.kr/dataList/OA-15572/S/1/datasetView.do" target="_blank" rel="noopener">서울신용보증재단</a>
+<a href="https://github.com/vuski/admdongkor/tree/master/ver20231231" target="_blank" rel="noopener">통계청 SGIS · vuski (CC BY 4.0)</a>
+<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
+</div></footer>
+</article></main>
+<script>
+const places=[{"name":"여의도한강공원","light":"72.10 → 75.22","metric":"연간 이용객","activity":"1,140.4 → 1,163.3만 명","percent":"+2.0%","explain":"여의도역과 가까운 강변이다. 공원 윤곽 중 위성과 비교할 수 있었던 면적은 62.9%다.","lightUp":true,"activityUp":true,"wide":[17.135,19.536,19.824,48.786],"portrait":[15.128,21.875,21.352,48.284]},{"name":"여의도역 상권","light":"74.19 → 78.40","metric":"연간 추정매출","activity":"5,944.1 → 7,833.8억 원","percent":"+31.8%","explain":"두 해 사이에 주변의 빛과 상권의 추정매출이 함께 늘었다.","lightUp":true,"activityUp":true,"wide":[14.615,74.834,15.115,53.043],"portrait":[16.923,75.625,16.882,50.783]},{"name":"이촌한강공원","light":"42.21 → 40.40","metric":"연간 이용객","activity":"198.1 → 368.9만 명","percent":"+86.2%","explain":"공원과 겹친 열세 칸 가운데 여덟 칸이 푸르다. 연간 이용객은 약 171만 명 늘었다.","lightUp":false,"activityUp":true,"wide":[36.454,32.781,36.026,59.22],"portrait":[38.718,34.062,36.734,54.41]},{"name":"반포한강공원","light":"41.82 → 40.96","metric":"연간 이용객","activity":"357.9 → 1,331.9만 명","percent":"+272.2%","explain":"동쪽 네 칸은 밝아졌다. 서쪽 다섯 칸에서 빛이 더 크게 줄어 평균은 내려갔다.","lightUp":false,"activityUp":true,"wide":[55.1,87.086,49.459,71.959],"portrait":[52.821,88.125,49.487,61.887]},{"name":"성수대교남단 상권","light":"89.04 → 96.21","metric":"연간 추정매출","activity":"3,268.8 → 2,985.1억 원","percent":"−8.7%","explain":"상권에 걸친 세 칸이 모두 밝아졌다. 전체 추정매출은 줄었지만 일반의류를 빼고 더하면 늘었다.","lightUp":true,"activityUp":false,"wide":[71.227,69.868,70.381,49.078],"portrait":[67.436,67.812,69.349,48.456]},{"name":"뚝섬한강공원","light":"50.48 → 48.22","metric":"연간 이용객","activity":"1,512.1 → 1,048.2만 명","percent":"−30.7%","explain":"이촌과 마찬가지로 빛이 줄었다. 이곳은 연간 이용객도 약 464만 명 줄었다.","lightUp":false,"activityUp":false,"wide":[85.843,24.834,87.654,47.138],"portrait":[86.41,25.312,85.747,47.317]}];
+const byId=id=>document.getElementById(id);
+const vertical=matchMedia('(max-width:720px) and (orientation:portrait)');
+let current=-1;
+const buttons=places.map((p,i)=>{
+  const pin=document.createElement('button'),dot=document.createElement('button');
+  pin.type=dot.type='button'; pin.className='pin'; dot.className='position';
+  dot.tabIndex=-1;dot.setAttribute('aria-hidden','true');
+  pin.setAttribute('aria-label',p.name+' 기록');pin.setAttribute('aria-pressed','false');
+  pin.setAttribute('aria-controls','details');
+  pin.onclick=dot.onclick=()=>show(current===i?-1:i);
+  byId('hotspots').append(pin,dot);
+  return [pin,dot];
+});
+function position(){
+  buttons.forEach(([pin,dot],i)=>{
+    const [px,py,dx,dy]=places[i][vertical.matches?'portrait':'wide'];
+    pin.style.left=px+'%';pin.style.top=py+'%';dot.style.left=dx+'%';dot.style.top=dy+'%';
+  });
+}
+function show(i){
+  const was=current;current=i;
+  buttons.forEach(([pin,dot],j)=>{pin.setAttribute('aria-pressed',String(i===j));dot.classList.toggle('selected',i===j)});
+  byId('legend').hidden=i!==-1;byId('details').hidden=i===-1;
+  if(i<0){if(was>=0)buttons[was][0].focus({preventScroll:true});return}
+  const p=places[i];
+  byId('place').textContent=p.name;
+  byId('light').className=p.lightUp?'up':'down';
+  byId('light').textContent='야간광  '+p.light+' nW/cm²/sr';
+  byId('activity').className=p.activityUp?'up':'down';
+  byId('activity').textContent=p.metric+'  '+p.activity+'  ('+p.percent+')';
+  byId('story').textContent=p.explain;
+}
+byId('hint').hidden=false;
+byId('close').onclick=()=>show(-1);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&current>=0)show(-1)});
+vertical.addEventListener('change',position);position();
+</script>
+</body>
+</html>
