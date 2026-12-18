@@ -3,6 +3,11 @@ name: Observe and renew Night Print
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'dist/hangang/**'
+      - 'pipeline/publish_hangang.py'
+      - '.github/workflows/publish-hangang.yml'
+      - '.github/workflows/update-art.yml'
   workflow_dispatch:
   schedule:
     # Monday 03:17 UTC / 12:17 Korea. The source is annual, not live telemetry.

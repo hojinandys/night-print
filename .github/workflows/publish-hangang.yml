@@ -1,0 +1,48 @@
+name: Publish the Hangang artwork
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'dist/hangang/**'
+      - 'pipeline/publish_hangang.py'
+      - '.github/workflows/publish-hangang.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: night-print-publication
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  artwork:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            dist/hangang
+            pipeline
+      - name: Verify the six places and stage the fixed 2021 and 2023 edition
+        run: python3 pipeline/publish_hangang.py
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: .runtime/hangang-pages
+  publish:
+    needs: artwork
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}hangang/
+    steps:
+      - uses: actions/configure-pages@v5
+      - id: deployment
+        uses: actions/deploy-pages@v4
